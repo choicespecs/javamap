@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JavaMap</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/" id="brand" title="Home">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="3.5" width="7.5" height="5.5" rx="1.3"/><rect x="13.5" y="9.5" width="7.5" height="5.5" rx="1.3"/><rect x="3" y="15.5" width="7.5" height="5.5" rx="1.3"/><path d="M10.5 6.2h2.2v6h.8M10.5 18.2h2.2v-6"/></svg>
+    <span>JavaMap</span>
+  </a>
+  <div class="proj-ctx" id="projCtx" hidden>
+    <span class="proj-name" id="projName"></span>
+    <nav class="tabs" id="tabs">
+      <a data-view="overview">Overview</a>
+      <a data-view="graph">Dependency graph</a>
+      <a data-view="flow">Call flow</a>
+      <a data-view="classes">Classes</a>
+      <a data-view="entries">Entry points</a>
+    </nav>
+  </div>
+  <div class="top-right">
+    <div class="gsearch" id="gsearchWrap" hidden>
+      <input id="gsearch" type="search" placeholder="Find class or method  ( / )" autocomplete="off" spellcheck="false">
+      <div class="dropdown" id="gsearchDrop" hidden></div>
+    </div>
+    <button class="icon-btn" id="refreshBtn" title="Rescan sources" hidden>⟳</button>
+    <button class="icon-btn" id="themeBtn" title="Toggle theme">◐</button>
+  </div>
+</header>
+<main id="app"></main>
+<aside class="drawer" id="drawer" hidden>
+  <div class="drawer-head">
+    <span class="drawer-title" id="drawerTitle"></span>
+    <button class="icon-btn" id="drawerClose" title="Close (Esc)">✕</button>
+  </div>
+  <div class="drawer-body" id="drawerBody"></div>
+</aside>
+<div id="tip" class="tip" hidden></div>
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
