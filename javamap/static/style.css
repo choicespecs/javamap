@@ -396,3 +396,7 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--border)
   .gsearch input { width: 160px; }
   .tabs a { padding: 6px 7px; }
 }
+.ov-grid > .section { min-width: 0; }
+.ov-grid table.t td.sig, table.t td.sig { overflow-wrap: anywhere; }
+.ov-grid table.t td:first-child { white-space: nowrap; width: 1%; }
+.ov-grid table.t td.sig:first-child { white-space: normal; width: auto; }

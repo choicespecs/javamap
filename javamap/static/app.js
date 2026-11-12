@@ -37,6 +37,7 @@
       el.append(k.nodeType ? k : document.createTextNode(String(k)));
     }
   }
+  function add(el, ...kids) { append(el, kids); return el; }
   function push(map, k, v) { let a = map.get(k); if (!a) map.set(k, a = []); a.push(v); }
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   let mctx = null;
@@ -148,7 +149,7 @@
       M = STATIC; P = { id: 'static', name: M.name };
     } else {
       app.innerHTML = '';
-      app.append(h('div', { class: 'loading' }, h('div', { class: 'spinner' }), 'Scanning Java sources…'));
+      add(app, h('div', { class: 'loading' }, h('div', { class: 'spinner' }), 'Scanning Java sources…'));
       const [m, st] = await Promise.all([
         api('/api/model', Object.assign({ project: pid }, force ? { refresh: '1' } : {})),
         api('/api/state', { project: pid }),
@@ -347,7 +348,7 @@
 
   function renderError(e) {
     app.innerHTML = '';
-    app.append(h('div', { class: 'error-box' }, h('h3', null, 'Something went wrong'), String(e.message || e),
+    add(app, h('div', { class: 'error-box' }, h('h3', null, 'Something went wrong'), String(e.message || e),
       h('p', null, h('a', { href: '#/' }, 'Back to home'))));
   }
 
@@ -370,7 +371,7 @@
     let items = [], active = -1, sugTimer = null;
     const paint = () => {
       drop.innerHTML = '';
-      items.forEach((it, i) => drop.append(h('div', {
+      items.forEach((it, i) => add(drop, h('div', {
         class: 'dd-item' + (i === active ? ' active' : ''),
         onmousedown: (e) => { e.preventDefault(); input.value = it.path + '/'; suggest(); input.focus(); },
       }, h('span', { class: 't mono' }, it.path), it.java ? h('span', { class: 's' }, 'Java project') : null)));
@@ -384,7 +385,7 @@
       }, 80);
     };
     input.addEventListener('input', suggest);
-    input.addEventListener('focus', suggest);
+    input.addEventListener('focus', () => { if (input.value) suggest(); });
     input.addEventListener('blur', () => setTimeout(() => { drop.hidden = true; }, 150));
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Tab' && items.length) {
@@ -407,14 +408,14 @@
       h('div', { class: 'notes' },
         h('p', null, 'Point it at any folder that contains ', h('code', null, '.java'), ' files: a Maven or Gradle project, a multi-module repo, or a single ', h('code', null, 'src'), ' folder. Press ', h('kbd', null, 'Tab'), ' to complete folder names.'),
         h('p', null, 'It reads source code only. No build, no compilation, no network. Build output folders (', h('code', null, 'target'), ', ', h('code', null, 'build'), ', ', h('code', null, 'out'), ') are skipped.')));
-    app.append(h('div', { class: 'view scroll' }, page));
+    add(app, h('div', { class: 'view scroll' }, page));
     input.focus();
     try {
       const r = await api('/api/recent');
       if (r.projects.length) {
-        recentBox.append(h('h3', null, 'Recent'));
+        add(recentBox, h('h3', null, 'Recent'));
         for (const p of r.projects) {
-          recentBox.append(h('div', { class: 'recent-item', onclick: () => open(p.path) },
+          add(recentBox, h('div', { class: 'recent-item', onclick: () => open(p.path) },
             h('span', { class: 'n' }, p.name), h('span', { class: 'p' }, p.path),
             p.exists ? null : h('span', { class: 'badge warn' }, 'missing'),
             h('button', {
@@ -456,14 +457,14 @@
     };
     const paint = () => {
       drop.innerHTML = '';
-      items.forEach((it, i) => drop.append(h('div', {
+      items.forEach((it, i) => add(drop, h('div', {
         class: 'dd-item' + (i === active ? ' active' : ''),
         onmousedown: (e) => { e.preventDefault(); pick(it); },
       }, h('span', { class: 'k' }, it.type === 'class' ? 'class' : 'method'),
       h('span', { class: 'dot ' + roleClass(it.role) }),
       h('span', { class: 't' + (it.type === 'method' ? ' mono' : '') }, it.text),
       h('span', { class: 's' }, it.sub))));
-      if (!items.length) drop.append(h('div', { class: 'empty' }, 'No matches'));
+      if (!items.length) add(drop, h('div', { class: 'empty' }, 'No matches'));
       drop.hidden = false;
     };
     const pick = (it) => {
@@ -551,8 +552,8 @@
     body.innerHTML = '';
     d.hidden = false;
     let text;
-    try { text = await getSource(file); } catch (e) { body.append(h('div', { class: 'empty' }, e.message)); return; }
-    if (text == null) { body.append(h('div', { class: 'empty' }, 'Source not embedded in this export.')); return; }
+    try { text = await getSource(file); } catch (e) { add(body, h('div', { class: 'empty' }, e.message)); return; }
+    if (text == null) { add(body, h('div', { class: 'empty' }, 'Source not embedded in this export.')); return; }
     const lines = highlightJava(text);
     const code = h('div', { class: 'code' });
     let target = null;
@@ -565,7 +566,7 @@
       code.append(el);
       if (n === (line || from)) target = el;
     });
-    body.append(code);
+    add(body, code);
     if (target) requestAnimationFrame(() => { body.scrollTop = Math.max(0, target.offsetTop - body.clientHeight / 3); });
   }
   function closeSource() { $('#drawer').hidden = true; }
@@ -721,7 +722,7 @@
       h('td', null, entryBadge(m.entry)), h('td', { class: 'sig' }, mLabel(m)))));
 
     const errs = M.files.filter(f => f.errors && f.errors.length);
-    app.append(h('div', { class: 'view' }, h('div', { class: 'ov' },
+    add(app, h('div', { class: 'view' }, h('div', { class: 'ov' },
       h('h2', { style: { margin: '0 0 4px' } }, M.name),
       h('div', { class: 'muted mono small', style: { marginBottom: '18px' } }, M.root),
       cards,
@@ -946,7 +947,7 @@
     const canvas = h('div', { class: 'canvas' });
     const panel = h('div', { class: 'panel' });
     view.append(side, canvas, panel);
-    app.append(view);
+    add(app, view);
 
     const upd = (patch) => go('graph', Object.assign({}, q, patch));
     // sidebar controls
@@ -958,7 +959,7 @@
       focusDrop.innerHTML = '';
       if (!v) { focusDrop.hidden = true; return; }
       const res = M.classes.filter(c => c.kind !== 'enumconst' && !(prefs.hideTests && isTestCls(c)) && c.name.toLowerCase().includes(v)).slice(0, 30);
-      res.forEach(c => focusDrop.append(h('div', { class: 'dd-item', onmousedown: (e) => { e.preventDefault(); upd({ focus: c.id, level: 'class' }); } },
+      res.forEach(c => add(focusDrop, h('div', { class: 'dd-item', onmousedown: (e) => { e.preventDefault(); upd({ focus: c.id, level: 'class' }); } },
         h('span', { class: 'dot ' + roleClass(c.role) }), h('span', { class: 't' }, c.name), h('span', { class: 's' }, c.pkg))));
       focusDrop.hidden = !res.length;
     });
@@ -969,7 +970,7 @@
       type: 'checkbox', checked: !!prefs[key], onchange: (e) => { prefs[key] = e.target.checked; savePrefs(); graphCache = null; fn ? fn() : route(); },
     }), label);
 
-    side.append(
+    add(side, 
       h('div', { class: 'grp' }, h('label', { class: 'h' }, 'Show'), h('div', { class: 'seg' },
         segBtn('Classes', gm.level === 'class', () => { prefs.level = 'class'; savePrefs(); upd({ level: 'class' }); }),
         segBtn('Packages', gm.level === 'package', () => { prefs.level = 'package'; savePrefs(); upd({ level: 'package', focus: null }); }))),
@@ -990,8 +991,8 @@
       h('div', { class: 'grp' }, h('label', { class: 'h' }, 'Roles'), roleLegend()));
 
     if (!gm.nodes.length) {
-      canvas.append(h('div', { class: 'empty' }, 'Nothing to show with these filters.'));
-      panel.append(h('div', { class: 'muted' }, 'Try clearing the package filter or turning on more relationship kinds.'));
+      add(canvas, h('div', { class: 'empty' }, 'Nothing to show with these filters.'));
+      add(panel, h('div', { class: 'muted' }, 'Try clearing the package filter or turning on more relationship kinds.'));
       return;
     }
 
@@ -1020,7 +1021,7 @@
     svg.append(g);
     const ge = sv('g'), gn = sv('g');
     g.append(ge, gn);
-    canvas.append(svg);
+    add(canvas, svg);
 
     const edgeEls = [];
     function edgePath(e) {
@@ -1111,7 +1112,7 @@
     function renderPanel(nd) {
       panel.innerHTML = '';
       if (!nd) {
-        panel.append(h('h4', null, 'Dependency graph'),
+        add(panel, h('h4', null, 'Dependency graph'),
           h('p', { class: 'muted' }, plural(gm.nodes.length, gm.level === 'package' ? 'package' : 'node') + ', ' + plural(edges.length, 'edge') + '.'),
           h('p', { class: 'small', style: { color: 'var(--text-2)', lineHeight: 1.6 } },
             'Click a box to see its relationships. Double-click to ', gm.level === 'package' ? 'open the package' : 'focus on it', '. Drag boxes to rearrange, drag the background to pan, scroll to zoom. Hover an arrow to see why two classes are connected.'),
@@ -1120,7 +1121,7 @@
       }
       if (nd.pkg) {
         const cs = (IX.pkgs.get(nd.full) || []).filter(c => c.kind !== 'enumconst' && !(prefs.hideTests && isTestCls(c)));
-        panel.append(h('div', { class: 'sub' }, 'package'), h('h2', null, nd.full),
+        add(panel, h('div', { class: 'sub' }, 'package'), h('h2', null, nd.full),
           h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => upd({ level: 'class', pkg: '=' + nd.full, focus: null }) }, 'Show its classes')),
           depGroups(nd.id, true),
           h('h4', { style: { marginTop: '14px' } }, plural(cs.length, 'class')),
@@ -1128,12 +1129,12 @@
         return;
       }
       if (nd.ext) {
-        panel.append(h('div', { class: 'sub' }, 'library type'), h('h2', null, nd.label), depGroups(nd.id, true));
+        add(panel, h('div', { class: 'sub' }, 'library type'), h('h2', null, nd.label), depGroups(nd.id, true));
         return;
       }
       const c = nd.cls;
       const methods = c.methods.map(meth).filter(m => m && m.kind !== 'init' && !m.synthetic && !isAccessor(m));
-      panel.append(
+      add(panel, 
         h('div', { class: 'sub' }, c.pkg), h('h2', null, c.name),
         h('div', { class: 'chips', style: { display: 'flex', gap: '6px', flexWrap: 'wrap', margin: '6px 0' } },
           h('span', { class: 'badge role ' + roleClass(c.role) }, c.role), c.kind !== 'class' ? h('span', { class: 'badge' }, c.kind) : null),
@@ -1165,11 +1166,11 @@
       for (const n of gm.nodes) { x0 = Math.min(x0, n.x - n.w / 2); x1 = Math.max(x1, n.x + n.w / 2); y0 = Math.min(y0, n.y - n.h / 2); y1 = Math.max(y1, n.y + n.h / 2); }
       pz.fit({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
     };
-    canvas.append(zoomButtons(pz, fit));
+    add(canvas, zoomButtons(pz, fit));
     const notices = h('div', { class: 'overlay' });
-    if (gm.focus) notices.append(h('div', { class: 'notice' }, 'Focused on ', h('b', null, cls(gm.focus).name), ' · ', plural(gm.nodes.length - 1, 'neighbor')));
-    if (gm.level === 'class' && gm.nodes.length > 350) notices.append(h('div', { class: 'notice' }, 'Large graph. Focus on a class or filter by package to make it readable.'));
-    canvas.append(notices);
+    if (gm.focus) add(notices, h('div', { class: 'notice' }, 'Focused on ', h('b', null, cls(gm.focus).name), ' · ', plural(gm.nodes.length - 1, 'neighbor')));
+    if (gm.level === 'class' && gm.nodes.length > 350) add(notices, h('div', { class: 'notice' }, 'Large graph. Focus on a class or filter by package to make it readable.'));
+    add(canvas, notices);
     requestAnimationFrame(() => {
       fit();
       if (gm.focus && byId.has(gm.focus)) select(byId.get(gm.focus)); else renderPanel(null);
@@ -1196,7 +1197,7 @@
     const side = h('div', { class: 'side' });
     const main = h('div', { class: 'flow-main' });
     view.append(side, main);
-    app.append(view);
+    add(app, view);
 
     // method picker
     const input = h('input', { type: 'search', placeholder: 'Search methods…' });
@@ -1207,7 +1208,7 @@
       let items;
       if (!v) {
         items = M.methods.filter(m => m.entry && !(prefs.hideTests && m.entry.type === 'test'));
-        list.append(h('label', { class: 'h', style: { fontSize: '11px', textTransform: 'uppercase', color: 'var(--text-3)', fontWeight: 600, letterSpacing: '.05em', margin: '4px 0' } }, items.length ? 'Entry points' : 'Type to search methods'));
+        add(list, h('label', { class: 'h', style: { fontSize: '11px', textTransform: 'uppercase', color: 'var(--text-3)', fontWeight: 600, letterSpacing: '.05em', margin: '4px 0' } }, items.length ? 'Entry points' : 'Type to search methods'));
       } else {
         const dot = v.indexOf('.');
         items = M.methods.filter(m => {
@@ -1219,17 +1220,17 @@
         }).slice(0, 150);
       }
       for (const m of items.slice(0, 300)) {
-        list.append(h('div', { class: 'pick' + (m.id === mid ? ' cur' : ''), onclick: () => go('flow', { m: m.id, tab, d: q.d }) },
+        add(list, h('div', { class: 'pick' + (m.id === mid ? ' cur' : ''), onclick: () => go('flow', { m: m.id, tab, d: q.d }) },
           h('span', { class: 'a' }, h('span', { class: 'dot ' + roleClass(mcls(m).role) }), ' ', mLabel(m)),
           m.entry ? h('span', { class: 'b' }, m.entry.label) : h('span', { class: 'b' }, mcls(m).pkg)));
       }
     };
     input.addEventListener('input', fill);
-    side.append(h('div', { class: 'grp' }, h('label', { class: 'h' }, 'Start from a method'), input), list);
+    add(side, h('div', { class: 'grp' }, h('label', { class: 'h' }, 'Start from a method'), input), list);
     fill();
 
     if (!mid) {
-      main.append(h('div', { class: 'empty', style: { marginTop: '60px', lineHeight: 1.7 } },
+      add(main, h('div', { class: 'empty', style: { marginTop: '60px', lineHeight: 1.7 } },
         h('h3', { style: { color: 'var(--text)' } }, 'Trace a call flow'),
         'Pick an entry point or search for any method on the left.', h('br'),
         'You\'ll get its call tree, a sequence diagram, a call graph, and everything that calls it.'));
@@ -1241,7 +1242,7 @@
       type: 'checkbox', checked: !!prefs[key], onchange: (e) => { prefs[key] = e.target.checked; savePrefs(); route(); },
     }), label);
     const tabs = [['tree', 'Call tree'], ['seq', 'Sequence'], ['graph', 'Call graph'], ['callers', 'Callers']];
-    main.append(h('div', { class: 'flow-head' },
+    add(main, h('div', { class: 'flow-head' },
       h('div', { class: 'flow-title' },
         h('span', { class: 't' }, h('span', { class: 'dot ' + roleClass(c.role) }), ' ', mLabel(m)),
         h('span', { class: 's' },
@@ -1261,7 +1262,7 @@
         tab === 'seq' ? optCk('Collapse repeats', 'collapseRepeats', 'Expand each method only the first time it appears') : null,
         optCk('Hide tests', 'hideTests'))));
     const body = h('div', { class: 'flow-body' });
-    main.append(body);
+    add(main, body);
     if (tab === 'tree') renderTreeTab(body, mid, 'out');
     else if (tab === 'callers') renderTreeTab(body, mid, 'in');
     else if (tab === 'seq') renderSeqTab(body, mid, depth);
@@ -1271,7 +1272,7 @@
   // ---- call tree / callers tree
   function renderTreeTab(body, mid, dir) {
     const scroll = h('div', { class: 'scroll' });
-    body.append(scroll);
+    add(body, scroll);
     const tree = h('div', { class: 'tree' });
     const bar = h('div', { style: { display: 'flex', gap: '8px', padding: '10px 14px 0', alignItems: 'center' } },
       h('button', { onclick: () => expandAll(tree, 5) }, 'Expand all'),
@@ -1279,10 +1280,10 @@
       h('span', { class: 'muted small' }, dir === 'out'
         ? 'Everything this method calls, in source order. Click a row to expand, a name to re-center on it, a line number to see the call.'
         : 'Everything that calls this method, walking back toward the entry points. Calls made through an interface the method implements are included.'));
-    scroll.append(bar, tree);
+    add(scroll, bar, tree);
     const root = { t: mid, count: 1, lines: [], root: true };
-    tree.append(treeNode(root, 0, new Set(), dir, dir === 'out' ? 2 : 3));
-    if (dir === 'in' && !inChildren(mid).length) tree.append(h('p', { class: 'muted', style: { marginLeft: '24px' } }, 'No callers found in this project. It may be an entry point, called by a framework, or called reflectively.'));
+    add(tree, treeNode(root, 0, new Set(), dir, dir === 'out' ? 2 : 3));
+    if (dir === 'in' && !inChildren(mid).length) add(tree, h('p', { class: 'muted', style: { marginLeft: '24px' } }, 'No callers found in this project. It may be an entry point, called by a framework, or called reflectively.'));
   }
   function treeNode(node, depth, stack, dir, autoDepth) {
     const wrap = h('div', { class: 'tn' });
@@ -1314,9 +1315,9 @@
     wrap._toggle = toggle;
     wrap._depth = depth;
     const row = h('div', { class: 'row' + (node.root ? ' root' : '') }, h('span', { class: 'caret', onclick: (e) => { e.stopPropagation(); toggle(); } }));
-    row.append(...treeLabel(node, m, dir, rec));
+    add(row, ...treeLabel(node, m, dir, rec));
     row.addEventListener('click', (e) => { if (e.target.closest('a')) return; toggle(); });
-    wrap.append(row, kids);
+    add(wrap, row, kids);
     if (getKids().length) {
       wrap.classList.add('has');
       if (depth < autoDepth && getKids().length < 60) toggle(true);
@@ -1436,7 +1437,7 @@
     const data = buildSeq(mid, depth);
     const { parts, msgs } = data;
     const scroll = h('div', { class: 'scroll seq-scroll' });
-    body.append(scroll);
+    add(body, scroll);
     const LEFT = 40, ROW = 30, HEAD = 52;
     const colW = parts.map(p => Math.max(130, textW(p.label, 12, 600) + 34));
     // gaps between participant centers must fit the message labels
@@ -1471,7 +1472,7 @@
       hs.append(g);
     });
     head.append(hs);
-    scroll.append(head);
+    add(scroll, head);
 
     const svg = sv('svg', { class: 'seq', width: W, height: H });
     arrowDefs(svg, [['sq-ar', 'var(--text-2)'], ['sq-ar-lib', 'var(--r-lib)'], ['sq-ar-new', 'var(--e-creates)']]);
@@ -1535,12 +1536,12 @@
       }
       svg.append(g);
     });
-    scroll.append(svg);
+    add(scroll, svg);
     const info = h('div', { class: 'muted small', style: { padding: '8px 14px 30px' } },
       plural(msgs.length - 1, 'call') + ' to depth ' + depth + '. ',
       data.truncated ? h('b', null, 'Truncated at ' + msgs.length + ' messages. Lower the depth or start from a deeper method. ') : null,
       '"▸ more" means the depth limit stopped there; "↻ shown above" means the method was already expanded earlier. Click any message to re-center on it.');
-    scroll.append(info);
+    add(scroll, info);
   }
 
   // ---- method call graph
@@ -1575,7 +1576,7 @@
   function renderCallGraphTab(body, mid, depth) {
     const data = buildCallGraph(mid, depth);
     const canvas = h('div', { class: 'canvas' });
-    body.append(canvas);
+    add(body, canvas);
     const layers = [];
     for (const n of data.nodes) {
       if (n.mid) {
@@ -1584,7 +1585,7 @@
         n.text = m.kind === 'ctor' ? 'new ' + c.name + paramsStr(m) : mName(m) + paramsStr(m);
         n.role = c.role;
       } else {
-        n.top = n.cls ? cls(n.cls).name + ' (inherited)' : 'library';
+        n.top = n.cls ? cls(n.cls).name + (/[Bb]uilder\b|Builder\./.test(n.label) ? ' (Lombok builder)' : ' (inherited)') : 'library';
         n.text = n.label;
         n.role = n.cls ? cls(n.cls).role : 'lib';
       }
@@ -1662,15 +1663,15 @@
         else if (n.cls) go('classes', { c: n.cls });
       });
     }
-    canvas.append(svg);
+    add(canvas, svg);
     const pz = panZoom(svg, g);
     const totalW = x - GAPX;
     const fit = () => pz.fit({ x: -10, y: -10, w: totalW + 20, h: maxH + 80 });
-    canvas.append(zoomButtons(pz, fit));
+    add(canvas, zoomButtons(pz, fit));
     const ov = h('div', { class: 'overlay' }, h('div', { class: 'notice' },
       plural(data.nodes.length, 'method') + ', depth ' + depth + '. Dashed purple arrows lead to implementations.',
       data.truncated ? h('b', null, ' Truncated: lower the depth.') : null));
-    canvas.append(ov);
+    add(canvas, ov);
     requestAnimationFrame(() => {
       fit();
       if (pz.k < 0.55) { pz.zoom(0.55 / pz.k); pz.center(totalW * 0.0 + (svg.clientWidth / 2 - 30) / pz.k, maxH / 2); }
@@ -1683,7 +1684,7 @@
     const side = h('div', { class: 'side' });
     const detail = h('div', { class: 'detail' });
     view.append(side, detail);
-    app.append(view);
+    add(app, view);
     const cur = q.c && cls(q.c) ? q.c : null;
     const filter = h('input', { type: 'search', placeholder: 'Filter classes…', value: q.f || '' });
     const treeBox = h('div', { class: 'pkg-tree' });
@@ -1702,22 +1703,22 @@
             h('span', null, isCol ? '▸' : '▾'), h('span', null, p), h('span', { class: 'c' }, cs.length)));
         if (!isCol) {
           for (const c of cs) {
-            box.append(h('div', { class: 'cls' + (c.id === cur ? ' cur' : ''), onclick: () => go('classes', { c: c.id, f: filter.value || null }) },
+            add(box, h('div', { class: 'cls' + (c.id === cur ? ' cur' : ''), onclick: () => go('classes', { c: c.id, f: filter.value || null }) },
               h('span', { class: 'dot ' + roleClass(c.role) }), h('span', { class: 'nm' }, c.name),
               c.kind !== 'class' ? h('span', { class: 'muted small', style: { marginLeft: 'auto' } }, c.kind === 'interface' ? 'I' : c.kind === 'enum' ? 'E' : c.kind === 'record' ? 'R' : '@') : null));
           }
         }
-        treeBox.append(box);
+        add(treeBox, box);
       }
     };
     filter.addEventListener('input', paint);
-    side.append(filter, h('label', { class: 'ck' }, h('input', { type: 'checkbox', checked: prefs.hideTests, onchange: (e) => { prefs.hideTests = e.target.checked; savePrefs(); paint(); } }), 'Hide test classes'), treeBox);
+    add(side, filter, h('label', { class: 'ck' }, h('input', { type: 'checkbox', checked: prefs.hideTests, onchange: (e) => { prefs.hideTests = e.target.checked; savePrefs(); paint(); } }), 'Hide test classes'), treeBox);
     paint();
     const curEl = treeBox.querySelector('.cls.cur');
     if (curEl) requestAnimationFrame(() => curEl.scrollIntoView({ block: 'center' }));
 
     if (!cur) {
-      detail.append(h('div', { class: 'empty', style: { marginTop: '60px' } }, 'Pick a class on the left to see its fields, methods and relationships.'));
+      add(detail, h('div', { class: 'empty', style: { marginTop: '60px' } }, 'Pick a class on the left to see its fields, methods and relationships.'));
       return;
     }
     const c = cls(cur);
@@ -1730,7 +1731,7 @@
 
     const supLinks = c.supers.map(s => s.id ? h('a', { href: href('classes', { c: s.id }) }, cls(s.id).name) : h('span', { class: 'mono' }, s.x));
     const ext = c.supers.filter(s => s.k === 'extends'), impl = c.supers.filter(s => s.k === 'implements');
-    detail.append(
+    add(detail, 
       h('div', { class: 'pkgline' }, c.pkg || '(default package)'),
       h('h1', null, h('span', { class: 'dot ' + roleClass(c.role), style: { width: '12px', height: '12px' } }), c.name,
         h('span', { class: 'badge role ' + roleClass(c.role) }, c.role),
@@ -1748,7 +1749,7 @@
 
     // methods
     const mrows = methods.filter(m => m.kind !== 'init' || (IX.out.get(m.id) || []).length).sort((a, b) => a.line - b.line);
-    detail.append(h('div', { class: 'section' }, h('h3', null, 'Methods (' + mrows.length + ')'),
+    add(detail, h('div', { class: 'section' }, h('h3', null, 'Methods (' + mrows.length + ')'),
       h('table', { class: 't' },
         h('tr', null, h('th', null, 'Signature'), h('th', null, ''), h('th', null, 'Calls'), h('th', null, 'Callers'), h('th', null, 'Line')),
         mrows.map(m => {
@@ -1768,7 +1769,7 @@
     // fields
     const fields = c.fields.filter(f => !f.synthetic);
     if (fields.length) {
-      detail.append(h('div', { class: 'section' }, h('h3', null, (c.kind === 'enum' ? 'Constants & fields' : 'Fields') + ' (' + fields.length + ')'),
+      add(detail, h('div', { class: 'section' }, h('h3', null, (c.kind === 'enum' ? 'Constants & fields' : 'Fields') + ' (' + fields.length + ')'),
         h('table', { class: 't' }, fields.map(f => h('tr', null,
           h('td', { class: 'sig' }, h('b', null, f.name)),
           h('td', { class: 'sig' }, f.enumConst ? h('span', { class: 'muted' }, 'enum constant') : (f.ref ? h('a', { href: href('classes', { c: f.ref }) }, f.type) : h('span', { class: 'muted' }, f.type))),
@@ -1784,12 +1785,12 @@
           h('span', { class: 'k' }, [...new Set(ks)].join(', ')))));
     };
     const visibleIn = inDeps.filter(d => !(prefs.hideTests && isTestCls(cls(d.s))));
-    detail.append(h('div', { class: 'section cols2' },
+    add(detail, h('div', { class: 'section cols2' },
       h('div', null, h('h3', null, 'Depends on (' + new Set(outDeps.map(d => d.t)).size + ')'), outDeps.length ? depList(outDeps, 't') : h('div', { class: 'muted' }, 'Nothing in this project.'),
         extDeps.length ? h('p', { class: 'muted small' }, 'Library types: ', [...new Set(extDeps.map(d => d.t))].slice(0, 30).join(', ')) : null),
       h('div', null, h('h3', null, 'Used by (' + new Set(visibleIn.map(d => d.s)).size + ')'), visibleIn.length ? depList(visibleIn, 's') : h('div', { class: 'muted' }, 'Nothing in this project uses it.'))));
     if (subs.length || nested.length) {
-      detail.append(h('div', { class: 'section cols2' },
+      add(detail, h('div', { class: 'section cols2' },
         subs.length ? h('div', null, h('h3', null, (c.kind === 'interface' ? 'Implementations' : 'Subclasses') + ' (' + subs.length + ')'),
           h('ul', { class: 'dep-list' }, subs.map(s => h('li', null, h('span', { class: 'dot ' + roleClass(s.role) }), h('a', { href: href('classes', { c: s.id }) }, s.name))))) : h('div'),
         nested.length ? h('div', null, h('h3', null, 'Nested types (' + nested.length + ')'),
@@ -1813,7 +1814,7 @@
       if (!ms.length) continue;
       any = true;
       if (type === 'http') ms.sort((a, b) => (a.entry.path || '').localeCompare(b.entry.path || '') || (a.entry.verb || '').localeCompare(b.entry.verb || ''));
-      box.append(h('div', { class: 'section' }, h('h3', null, title + ' (' + ms.length + ')'),
+      add(box, h('div', { class: 'section' }, h('h3', null, title + ' (' + ms.length + ')'),
         h('table', { class: 't' }, ms.map(m => {
           const c = mcls(m);
           const outs = (IX.out.get(m.id) || []).filter(x => x.t || x.c).length;
@@ -1826,12 +1827,12 @@
               h('a', { href: href('flow', { m: m.id, tab: 'seq' }), onclick: (e) => e.stopPropagation() }, 'sequence')));
         }))));
     }
-    if (!any) box.append(h('div', { class: 'empty' }, 'No entry points detected. Use the Call flow tab to start from any method.'));
+    if (!any) add(box, h('div', { class: 'empty' }, 'No entry points detected. Use the Call flow tab to start from any method.'));
     if (prefs.hideTests && all.some(m => m.entry.type === 'test')) {
-      box.append(h('p', { class: 'muted small' }, all.filter(m => m.entry.type === 'test').length + ' test methods hidden. ',
+      add(box, h('p', { class: 'muted small' }, all.filter(m => m.entry.type === 'test').length + ' test methods hidden. ',
         h('a', { onclick: () => { prefs.hideTests = false; savePrefs(); route(); } }, 'Show them')));
     }
-    app.append(h('div', { class: 'view' }, box));
+    add(app, h('div', { class: 'view' }, box));
   }
 
   // ------------------------------------------------------------------ boot
