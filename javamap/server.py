@@ -311,6 +311,12 @@ def export_html(root, out_path, with_source=True):
             with open(full, "rb") as f:
                 src[rel] = f.read().decode("utf-8", errors="replace")
         m["sources"] = src
+    else:
+        for method in m["methods"]:
+            method.pop("values", None)
+            method.pop("constructorFields", None)
+        for call in m["calls"]:
+            call.pop("args", None)
 
     def read(name):
         with open(os.path.join(STATIC_DIR, name), encoding="utf-8") as f:

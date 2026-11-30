@@ -49,10 +49,11 @@ NOT_CALLS = {"if", "for", "while", "switch", "catch", "synchronized", "return", 
 
 
 class Tok(object):
-    __slots__ = ("k", "v", "line")
+    __slots__ = ("k", "v", "line", "start", "end")
 
-    def __init__(self, k, v, line):
+    def __init__(self, k, v, line, start, end):
         self.k, self.v, self.line = k, v, line
+        self.start, self.end = start, end
 
     def __repr__(self):
         return "%s:%r@%d" % (self.k, self.v, self.line)
@@ -68,13 +69,13 @@ def tokenize(text):
             line += val.count("\n")
             continue
         if kind == "tb":
-            toks.append(Tok("str", '"' + val[3:-3].strip()[:200] + '"', line))
+            toks.append(Tok("str", '"' + val[3:-3].strip()[:200] + '"', line, *m.span()))
             line += val.count("\n")
             continue
         if kind == "other":
             continue
-        toks.append(Tok(kind, val, line))
-    toks.append(Tok("eof", "", line))
+        toks.append(Tok(kind, val, line, *m.span()))
+    toks.append(Tok("eof", "", line, len(text), len(text)))
     return toks
 
 
@@ -98,6 +99,7 @@ def type_str(t):
 class FileParser(object):
     def __init__(self, text, path=""):
         self.path = path
+        self.text = text
         self.t = tokenize(text)
         self.n = len(self.t)
         self.package = ""
@@ -643,7 +645,7 @@ class FileParser(object):
 
 
 def empty_body():
-    return {"locals": {}, "calls": [], "typeRefs": []}
+    return {"locals": {}, "calls": [], "typeRefs": [], "values": []}
 
 
 class BodyScanner(object):
@@ -663,14 +665,21 @@ class BodyScanner(object):
             self.paren_call[paren_idx] = len(self.out["calls"]) - 1
         return len(self.out["calls"]) - 1
 
-    def argc(self, open_idx):
+    def expression(self, start, end):
+        if start >= end:
+            return ""
+        p = self.p
+        left, right = p.t[start].start, p.t[end - 1].end
+        return p.text[left:min(right, left + 240)] + ("…" if right - left > 240 else "")
+
+    def arguments(self, open_idx):
         p = self.p
         close = p.match_close(open_idx)
         if close == open_idx + 1:
-            return 0, close
+            return [], close
         depth = 0
-        n = 1
-        j = open_idx + 1
+        args = []
+        start = j = open_idx + 1
         while j < close:
             v = p.v(j)
             k = p.k(j)
@@ -679,7 +688,8 @@ class BodyScanner(object):
             elif k == "op" and v in (")", "]", "}"):
                 depth -= 1
             elif depth == 0 and v == ",":
-                n += 1
+                args.append(self.expression(start, j))
+                start = j + 1
             elif v == "new" and k == "id" and p.v(j + 1) != "<":
                 # skip generic args of `new Foo<A, B>(`
                 q = j + 1
@@ -692,7 +702,8 @@ class BodyScanner(object):
                 j = max(p.skip_angles(j + 1), j + 1)
                 continue
             j += 1
-        return n, close
+        args.append(self.expression(start, close))
+        return args, close
 
     def receiver(self, k):
         """Describe the expression ending at token k (just before a '.')."""
@@ -781,6 +792,26 @@ class BodyScanner(object):
             self.out["locals"][name] = t
         self.out["typeRefs"].append(t)
 
+    def scan_assignment(self, j):
+        p = self.p
+        start = j - 1
+        while start >= self.start:
+            if p.v(start) == "]":
+                start = p.match_open(start) - 1
+                continue
+            if p.k(start) != "id":
+                return
+            if start - 2 < self.start or p.v(start - 1) != ".":
+                break
+            start -= 2
+        if start < self.start:
+            return
+        end = p.expr_end(j + 1, self.end)
+        if end > j + 1:
+            self.out["values"].append({"kind": "assignment", "line": p.line(j),
+                                       "label": self.expression(start, j), "op": p.v(j),
+                                       "value": self.expression(j + 1, end)})
+
     def scan(self):
         p = self.p
         j = self.start
@@ -789,6 +820,10 @@ class BodyScanner(object):
             tok = p.t[j]
             v = tok.v
             if tok.k == "id":
+                if v == "return" and p.v(j + 1) != ";":
+                    value = self.expression(j + 1, p.expr_end(j + 1, end))
+                    if value:
+                        self.out["values"].append({"kind": "return", "line": tok.line, "value": value})
                 if v == "new":
                     j = self.scan_new(j)
                     continue
@@ -818,6 +853,8 @@ class BodyScanner(object):
                     except ParseError:
                         pass
             elif tok.k == "op":
+                if v in ("=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^="):
+                    self.scan_assignment(j)
                 if v == ")" and p.v(j + 1) == "->":
                     o = p.match_open(j)
                     names = [p.v(q) for q in range(o + 1, j) if p.k(q) == "id" and p.v(q + 1) in (",", ")")]
@@ -879,9 +916,9 @@ class BodyScanner(object):
             return j + 1
         # new Foo<>()  -> parse_type handles '<>' since type_args returns [] on '<>'
         if p.v(q) == "(":
-            argc, close = self.argc(q)
+            args, close = self.arguments(q)
             self.consumed.add(q)
-            self.add_call({"k": "new", "type": t, "argc": argc, "line": line, "pos": close}, q)
+            self.add_call({"k": "new", "type": t, "argc": len(args), "args": args, "line": line, "pos": close}, q)
             self.out["typeRefs"].append(t)
             nxt = close + 1
             if p.v(nxt) == "{":
@@ -927,10 +964,10 @@ class BodyScanner(object):
                 recv = self.receiver(o - 2)
             elif o >= self.start:
                 return  # generic method declaration
-        argc, close = self.argc(j + 1)
-        call = {"k": "call", "name": name, "argc": argc, "line": p.line(j), "pos": close}
+        args, close = self.arguments(j + 1)
+        call = {"k": "call", "name": name, "argc": len(args), "args": args, "line": p.line(j), "pos": close}
         if name in ("this", "super"):
-            call = {"k": "ctorcall", "which": name, "argc": argc, "line": p.line(j), "pos": close}
+            call = {"k": "ctorcall", "which": name, "argc": len(args), "args": args, "line": p.line(j), "pos": close}
         elif recv is not None:
             call["recv"] = recv
         elif prev == ".":

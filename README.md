@@ -25,7 +25,7 @@ Or run `python3 -m javamap …` from the repo root. On the home screen, type a f
 ./javamap.sh ~/code/order-service --json model.json                # raw model for your own tooling
 ```
 
-The exported HTML works offline. Double-click it, or attach it to a ticket. It contains the full model and, unless you pass `--no-source`, the source files, so treat it like the code itself.
+The exported HTML works offline. Double-click it, or attach it to a ticket. It contains the model and, unless you pass `--no-source`, the source files and Call Flow value expressions. Treat reports that include source like the code itself.
 
 ## What you get
 
@@ -33,11 +33,40 @@ The exported HTML works offline. Double-click it, or attach it to a ticket. It c
 |---|---|
 | **Overview** | Size of the code base, where requests start, the most called methods, the most connected classes, and every package with a breakdown of class roles. |
 | **Dependency graph** | Classes as boxes colored by role (controller, service, repository, entity, config, DTO, record, enum, interface, exception…), and arrows for **calls**, **creates** (`new`), **extends**, **implements**, **has** (field types) and **uses** (parameter / local / return types). Hover an arrow to see why two classes are connected. **Focus** on a class to see its 1–3 hop neighborhood (both directions, or only what it depends on / what uses it). Switch to the **package** level for big projects, filter by package, or show library types. Drag to pan, scroll to zoom, drag boxes to rearrange. |
-| **Call flow** | Search for a class by name or package, then pick one of its methods, or start from an entry point. Trace the selected method four ways. **Call tree**: everything it calls, in execution order, expandable level by level, with line numbers that open the source. **Sequence diagram**: a UML-style diagram with a lifeline per class, activation bars and arrows in call order, to any depth. **Call graph**: a left-to-right graph of the methods it reaches. **Callers**: walks backwards from a method to everything that calls it, up to the endpoints. Calls through an interface lead to the implementation (`via OrderService`). Toggles let you show library calls, trivial getters/setters, guessed calls and test code. |
+| **Call flow** | Search **Classes**, **Methods**, or **All**, or start from an entry point. Trace the selected method four ways. **Call tree**: everything it calls, in execution order, expandable level by level, with line numbers that open the source. Open **Values** on a Call tree or Callers row to inspect arguments by call site and source expressions for object creation, builders, assignments, map entries, and return values. These are best-effort observations from source and can vary at runtime. **Sequence diagram**: a UML-style diagram with a lifeline per class, activation bars and arrows in call order, to any depth. **Call graph**: a left-to-right graph of the methods it reaches. **Callers**: walks backwards from a method to everything that calls it, up to the endpoints. Calls through an interface lead to the implementation (`via OrderService`). Toggles let you show library calls, trivial getters/setters, guessed calls and test code. |
 | **Classes** | Package tree, and for each class: annotations, supertypes, every method with call and caller counts and override info, fields with linked types, what it depends on, what uses it, subclasses / implementations and nested types. |
 | **Entry points** | HTTP endpoints (Spring MVC `@GetMapping`/`@PostMapping`/`@RequestMapping` including class-level paths, JAX-RS, servlets) listed by verb and path, plus message listeners (Kafka, RabbitMQ, JMS, SQS, `@EventListener`), `@Scheduled` jobs, `main` methods, `CommandLineRunner`s, AWS Lambda handlers and tests. |
 
 Everything is linked: click a class to open it, a method to trace it, a line number to see the code in the source panel. Every view has its own URL (`#/p/<id>/flow?m=…&tab=seq`), so you can bookmark it. Press `/` to search all classes and methods (`Order.place` and camel-case initials like `OSI` work). While a tab is open, JavaMap notices when `.java` files change on disk and rebuilds the model by itself.
+
+## Test Call Flow values
+
+Run the bundled demo from the repository root.
+
+```sh
+./javamap.sh examples/demo-shop
+```
+
+1. Open **Call flow** and select **Classes** in the search dropdown. Search for `OrderResponse`, select the class, then choose `from(Order)`.
+2. In **Call tree**, click **Values** on the `new OrderResponse(long, String, long)` row. Under **Fields set by this constructor**, expect these mappings from the record constructor:
+
+   | Field | Argument at this call site |
+   |---|---|
+   | `id` | `order.getId()` |
+   | `status` | `order.getStatus().label()` |
+   | `totalCents` | `order.totalCents()` |
+
+   Click the line beside a mapping to open the record declaration. For an explicit constructor assignment, the line opens the assignment itself.
+3. Switch search to **Methods**, search for `reserve`, and select `InventoryService.reserve(List<…>)`. Click **Values** on the root row. Look for the assignment to `left` and the `stock.put` map entry with key `item.sku()` and value `left`.
+4. Switch search to **All** and search for `OrderResponse`. Results include both the class and `OrderResponse.from(Order)`.
+
+The panel shows source expressions. Runtime inputs and branches can change the values. Direct constructor parameter-to-field assignments get a field mapping. Computed assignments are shown as expressions inside the constructor.
+
+Run the automated checks from the repository root.
+
+```sh
+python3 -m unittest discover tests
+```
 
 ## How it works
 

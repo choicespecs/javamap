@@ -51,6 +51,10 @@ COMMON_NAMES = {
     "getMessage", "printStackTrace", "then", "when", "thenReturn", "verify", "assertEquals",
 }
 
+JDK_MAPS = {"Map", "HashMap", "LinkedHashMap", "TreeMap", "ConcurrentHashMap", "ConcurrentMap",
+            "SortedMap", "NavigableMap", "ConcurrentNavigableMap", "ConcurrentSkipListMap",
+            "Hashtable", "WeakHashMap", "IdentityHashMap", "EnumMap", "Properties"}
+
 ELEM_RET = {"get", "orElse", "orElseThrow", "orElseGet", "getFirst", "getLast", "next", "poll", "pop",
             "peek", "element", "first", "last", "join", "getNow", "take", "pollFirst", "pollLast",
             "removeFirst", "removeLast", "peekFirst", "peekLast"}
@@ -530,14 +534,20 @@ class Builder(object):
             call_types = {}
             rec["_recv"] = {}
             outs = []
+            values = list(body["values"])
             for idx, call in enumerate(body["calls"]):
                 out, rt = self._resolve_call(call, cls, rec, call_types, idx)
                 call_types[idx] = rt
                 if out:
+                    if call.get("args"):
+                        out["args"] = call["args"]
+                    values.extend(self.call_values(call, out, rec["_recv"].get(idx), rt, cls))
                     outs.append((call.get("pos", 0), idx, out))
             # evaluation order: a call runs after its receiver and its arguments
             outs.sort(key=lambda x: (x[0], x[1]))
             self.calls.extend(o for _, _, o in outs)
+            if values:
+                rec["values"] = sorted(values, key=lambda value: value["line"])
         # constructors implicitly run instance initializers
         for c in self.classes.values():
             init = next((m for m in c.methods if m["kind"] == "init" and m["name"] == "<init>"), None)
@@ -550,6 +560,41 @@ class Builder(object):
                 if body and any(x["k"] == "ctorcall" and x["which"] == "this" for x in body["calls"]):
                     continue
                 self.calls.append({"f": m["id"], "t": init["id"], "l": m["m"]["line"], "k": "implicit"})
+
+    def call_values(self, call, out, receiver_type, result_type, cls):
+        args = call.get("args", [])
+        event = {"line": call["line"]}
+        if call.get("ref"):
+            return []
+        if call["k"] == "new":
+            return [dict(event, kind="object", label=type_str(call["type"]), args=args)]
+        if call["k"] != "call":
+            return []
+        name = call["name"]
+        recv = call.get("recv", {})
+        receiver = ("this." + recv["name"] if recv["k"] == "field" and recv["of"]["k"] == "this"
+                    else flatten(recv))
+        ref = receiver_type[0] if receiver_type else None
+        owner = ref[1] if ref and ref[0] == "x" else None
+        if owner:
+            owner = cls.ctx["imports"].get(owner, owner)
+        elif not ref and receiver and receiver.startswith("java.util."):
+            owner = receiver
+        if owner and base_name(owner) in JDK_MAPS and ("." not in owner or owner.startswith("java.util.")):
+            label = (receiver or base_name(owner)) + "." + name
+            if name in ("put", "putIfAbsent", "replace", "setProperty", "entry") and len(args) == 2:
+                return [dict(event, kind="map", label=label, key=args[0], value=args[1])]
+            if name == "of" and len(args) % 2 == 0:
+                return [dict(event, kind="map", label=label, key=k, value=v) for k, v in zip(args[::2], args[1::2])]
+        label = out.get("x") or ((receiver + ".") if receiver else "") + name
+        if ref and ref[0] == "b":
+            return [dict(event, kind="build" if name == "build" else "builder", label=label, args=args,
+                         type=self.classes[ref[1]].display)]
+        if name == "build" and result_type and result_type[1]:
+            return [dict(event, kind="build", label=label, args=args, type=type_str(result_type[1]))]
+        if args and len(name) > 3 and name.startswith("set") and name[3].isupper():
+            return [dict(event, kind="setter", label=label, args=args)]
+        return []
 
     def repo_entity(self, tc):
         """Entity type of a Spring Data repository interface, if tc is one."""
@@ -842,6 +887,32 @@ class Builder(object):
                     m["entry"] = e
 
     # ---------------------------------------------------------- output
+    def constructor_fields(self, method):
+        source = method["m"]
+        body = source.get("body") or {}
+        params = {p["name"]: i for i, p in enumerate(source["params"]) if not p.get("varargs")}
+        parameter_names = {p["name"] for p in source["params"]}
+        fields = []
+        for value in body.get("values", ()):
+            if value["kind"] != "assignment":
+                continue
+            label = value["label"]
+            if label in parameter_names:
+                # A later field assignment would use the updated parameter.
+                params.pop(label, None)
+                continue
+            if value["op"] != "=" or value["value"] not in params:
+                continue
+            name = label[5:] if label.startswith("this.") else label
+            if label == name and name in body["locals"]:
+                continue
+            field, _ = self.field_lookup(method["cls"], name)
+            if field and "static" not in field["mods"]:
+                fields.append({"field": name, "parameter": params[value["value"]], "line": value["line"]})
+        if source.get("compact") or source.get("synthetic") == "canonical constructor":
+            fields.extend({"field": name, "parameter": i, "line": source["line"]} for name, i in params.items())
+        return fields
+
     def export(self):
         classes = []
         for c in sorted(self.classes.values(), key=lambda x: x.id):
@@ -886,6 +957,12 @@ class Builder(object):
                 "abstract": bool(mm.get("abstract")), "synthetic": mm.get("synthetic"),
                 "overrides": m["overrides"], "entry": m["entry"],
             })
+            if m.get("values"):
+                methods[-1]["values"] = m["values"]
+            if m["kind"] == "ctor":
+                fields = self.constructor_fields(m)
+                if fields:
+                    methods[-1]["constructorFields"] = fields
         deps = [{"s": s, "t": t, "k": k, "n": n, "x": x} for (s, t, k, x), n in self.deps.items()]
         resolved = sum(1 for c in self.calls if c.get("t") and not c.get("g"))
         return {

@@ -2,6 +2,8 @@
 import os
 import sys
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -45,6 +47,7 @@ class ParserTest(unittest.TestCase):
         calls = r["types"][0]["methods"][0]["body"]["calls"]
         find = next(c for c in calls if c.get("name") == "find")
         self.assertEqual(find["argc"], 2)
+        self.assertEqual(find["args"], ["1", "new HashMap<String, Integer>()"])
         self.assertEqual(find["recv"], {"k": "name", "name": "svc"})
         save = next(c for c in calls if c.get("name") == "save")
         self.assertEqual(save["recv"]["k"], "call")
@@ -87,6 +90,69 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(roles["OrderController"], "controller")
         self.assertEqual(roles["OrderRepository"], "repository")
         self.assertEqual(roles["Order"], "entity")
+
+    def test_call_flow_values(self):
+        with TemporaryDirectory() as root:
+            Path(root, "Example.java").write_text("""
+                import java.util.HashMap;
+                import java.util.Map;
+                class Example {
+                    int count;
+                    Object run() {
+                        var map = new HashMap<String, Object>();
+                        this.count += 2;
+                        var item = Item.builder().name("a,b").build();
+                        item.setName("x");
+                        map.put("first", item);
+                        map.put("second", new Item());
+                        send(new Item(), Map.of("left", count, "right", item));
+                        send(item, map);
+                        return map;
+                    }
+                    void send(Item item, Map data) {}
+                }
+                @Builder class Item { void setName(String name) {} }
+            """, encoding="utf-8")
+            model = build_model(root)
+
+        method = next(m for m in model["methods"] if m["name"] == "run")
+        values = method["values"]
+        self.assertEqual([(v["label"], v["op"], v["value"]) for v in values if v["kind"] == "assignment"][1],
+                         ("this.count", "+=", "2"))
+        self.assertEqual([(v["key"], v["value"]) for v in values if v["kind"] == "map"],
+                         [('"first"', "item"), ('"second"', "new Item()"), ('"left"', "count"), ('"right"', "item")])
+        self.assertTrue(any(v["kind"] == "object" and v["label"] == "Item" for v in values))
+        self.assertTrue(any(v["kind"] == "build" and v["type"] == "Item" for v in values))
+        self.assertTrue(any(v["kind"] == "builder" and v["args"] == ['"a,b"'] for v in values))
+        self.assertTrue(any(v["kind"] == "setter" and v["args"] == ['"x"'] for v in values))
+        self.assertEqual(values[-1]["value"], "map")
+        calls = [c for c in model["calls"] if c.get("t", "").startswith("Example#send(")]
+        self.assertEqual([c["args"] for c in calls],
+                         [["new Item()", 'Map.of("left", count, "right", item)'], ["item", "map"]])
+
+    def test_constructor_field_bindings(self):
+        with TemporaryDirectory() as root:
+            Path(root, "Receipt.java").write_text("""
+                class Receipt {
+                    int totalCents;
+                    String customer;
+                    int adjusted;
+                    Receipt(String name, int amount, int adjustment) {
+                        this.totalCents = amount;
+                        customer = name;
+                        adjustment += 1;
+                        this.adjusted = adjustment;
+                    }
+                }
+                record Note(String text) {}
+            """, encoding="utf-8")
+            model = build_model(root)
+
+        constructors = {m["name"]: m for m in model["methods"] if m["kind"] == "ctor"}
+        self.assertEqual([(v["field"], v["parameter"]) for v in constructors["Receipt"]["constructorFields"]],
+                         [("totalCents", 1), ("customer", 0)])
+        self.assertEqual([(v["field"], v["parameter"]) for v in constructors["Note"]["constructorFields"]],
+                         [("text", 0)])
 
 
 if __name__ == "__main__":

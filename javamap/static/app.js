@@ -88,7 +88,7 @@
 
   // ------------------------------------------------------------------ prefs
   const DEFAULT_PREFS = {
-    hideTests: true, showLib: false, showGuess: true, accessors: false, impls: true, collapseRepeats: true,
+    flowSearch: 'class', hideTests: true, showLib: false, showGuess: true, accessors: false, impls: true, collapseRepeats: true,
     edgeKinds: { calls: true, creates: true, extends: true, implements: true, has: true, uses: false },
     showExt: false, hideIsolated: true, theme: null, flowDepth: 4, graphDepth: 1, graphDir: 'both', level: null,
   };
@@ -253,8 +253,8 @@
       if (!keepCall(c)) continue;
       const k = callKey(c);
       const ex = by.get(k);
-      if (ex) { ex.count++; ex.lines.push(c.l); continue; }
-      const n = { call: c, t: c.t || null, count: 1, lines: [c.l], from: mid };
+      if (ex) { ex.count++; ex.lines.push(c.l); ex.sites.push(c); continue; }
+      const n = { call: c, t: c.t || null, count: 1, lines: [c.l], sites: [c], from: mid };
       by.set(k, n); res.push(n);
     }
     return res;
@@ -278,8 +278,8 @@
       if (prefs.hideTests && isTestCls(mcls(f))) return;
       if (c.g && !prefs.showGuess) return;
       const ex = by.get(c.f);
-      if (ex) { ex.count++; ex.lines.push(c.l); return; }
-      const n = { call: c, t: c.f, count: 1, lines: [c.l], via, from: c.f };
+      if (ex) { ex.count++; ex.lines.push(c.l); ex.sites.push(c); return; }
+      const n = { call: c, t: c.f, count: 1, lines: [c.l], sites: [c], via, from: c.f };
       by.set(c.f, n); res.push(n);
     };
     for (const c of IX.inn.get(mid) || []) add(c, null);
@@ -1200,7 +1200,10 @@
     add(app, view);
 
     const selectedClass = q.c ? cls(q.c) : mid ? mcls(meth(mid)) : null;
-    const input = h('input', { id: 'flow-class-search', type: 'search', placeholder: 'Search classes…' });
+    const input = h('input', { id: 'flow-search', type: 'search' });
+    const modes = [['class', 'Classes'], ['method', 'Methods'], ['all', 'All']];
+    const scope = h('select', { 'aria-label': 'Search scope' }, modes.map(([value, label]) =>
+      h('option', { value, selected: prefs.flowSearch === value }, label)));
     const list = h('div', { class: 'pick-list' });
     const heading = label => h('div', { class: 'pick-heading' }, label);
     const className = c => c.pkg ? c.pkg + '.' + c.name : c.name;
@@ -1215,16 +1218,30 @@
       const query = input.value.trim().toLowerCase();
       list.replaceChildren();
       if (query) {
-        const matches = M.classes.filter(c => c.kind !== 'enumconst' && !(prefs.hideTests && isTestCls(c)) &&
-          (c.simple.toLowerCase().includes(query) || className(c).toLowerCase().includes(query)));
-        matches.sort((a, b) => a.name.localeCompare(b.name) || a.pkg.localeCompare(b.pkg));
-        for (const c of matches.slice(0, 150)) {
-          add(list, h('a', { class: 'pick', href: href('flow', { c: c.id, tab, d: q.d }) },
-            h('span', { class: 'a' }, h('span', { class: 'dot ' + roleClass(c.role) }), ' ', c.name),
-            h('span', { class: 'b' }, c.pkg || '(default package)')));
+        const matches = [];
+        for (const item of IX.search) {
+          if (scope.value !== 'all' && scope.value !== item.type) continue;
+          const c = item.type === 'class' ? cls(item.id) : mcls(meth(item.id));
+          if (prefs.hideTests && isTestCls(c)) continue;
+          const full = item.type === 'class' ? className(c) : (c.pkg ? c.pkg + '.' : '') + item.text;
+          const label = full.toLowerCase();
+          if (!item.low.includes(query) && !label.includes(query)) continue;
+          const rank = item.low === query ? 0 : item.low.startsWith(query) ? 1 : item.low.includes(query) ? 2 : 3;
+          matches.push({ item, c, rank });
         }
-        if (!matches.length) add(list, heading('No matching classes'));
-        if (matches.length > 150) add(list, heading('Refine your search to see more classes'));
+        matches.sort((a, b) => a.rank - b.rank || a.item.text.localeCompare(b.item.text) || a.c.pkg.localeCompare(b.c.pkg));
+        for (const type of ['class', 'method']) {
+          const group = matches.slice(0, 150).filter(match => match.item.type === type);
+          if (group.length && scope.value === 'all') add(list, heading(type === 'class' ? 'Classes' : 'Methods'));
+          for (const { item, c } of group) {
+            if (type === 'method') add(list, pickMethod(meth(item.id), false));
+            else add(list, h('a', { class: 'pick', href: href('flow', { c: c.id, tab, d: q.d }) },
+              h('span', { class: 'a' }, h('span', { class: 'dot ' + roleClass(c.role) }), ' ', c.name),
+              h('span', { class: 'b' }, c.pkg || '(default package)')));
+          }
+        }
+        if (!matches.length) add(list, heading('No matching results'));
+        if (matches.length > 150) add(list, heading('Refine your search to see more results'));
       } else if (selectedClass) {
         const methods = selectedClass.methods.map(meth).filter(m => m && m.kind !== 'init' && !m.synthetic);
         add(list, heading(className(selectedClass)));
@@ -1235,14 +1252,25 @@
         if (entries.length) add(list, heading('Entry points'), entries.slice(0, 300).map(m => pickMethod(m, false)));
       }
     };
+    const updateSearch = () => {
+      input.placeholder = scope.value === 'all' ? 'Search classes or methods…' :
+        scope.value === 'method' ? 'Search methods…' : 'Search classes…';
+      fill();
+    };
     input.addEventListener('input', fill);
-    add(side, h('div', { class: 'grp' }, h('label', { class: 'h', for: 'flow-class-search' }, 'Start from a class'), input), list);
-    fill();
+    scope.addEventListener('change', () => {
+      prefs.flowSearch = scope.value;
+      savePrefs();
+      updateSearch();
+    });
+    add(side, h('div', { class: 'grp' }, h('label', { class: 'h', for: 'flow-search' }, 'Find a starting point'),
+      h('div', { class: 'flow-search' }, input, scope)), list);
+    updateSearch();
 
     if (!mid) {
       add(main, h('div', { class: 'empty', style: { marginTop: '60px', lineHeight: 1.7 } },
         h('h3', { style: { color: 'var(--text)' } }, 'Trace a call flow'),
-        selectedClass ? 'Pick a method on the left to trace it.' : 'Search for a class to browse its methods, or pick an entry point.', h('br'),
+        selectedClass ? 'Pick a method on the left to trace it.' : 'Search for a class or method, or pick an entry point.', h('br'),
         'You\'ll get its call tree, a sequence diagram, a call graph, and everything that calls it.'));
       return;
     }
@@ -1326,13 +1354,66 @@
     wrap._depth = depth;
     const row = h('div', { class: 'row' + (node.root ? ' root' : '') }, h('span', { class: 'caret', onclick: (e) => { e.stopPropagation(); toggle(); } }));
     add(row, ...treeLabel(node, m, dir, rec));
-    row.addEventListener('click', (e) => { if (e.target.closest('a')) return; toggle(); });
-    add(wrap, row, kids);
+    const sites = (node.sites || []).filter(call => call.args?.length);
+    const details = (sites.length || m?.values?.length) ? h('div', { class: 'flow-values', hidden: true }) : null;
+    if (details) {
+      const valuesButton = h('button', {
+        type: 'button', class: 'flow-values-toggle', 'aria-expanded': 'false',
+        onclick: () => {
+          details.hidden = !details.hidden;
+          valuesButton.setAttribute('aria-expanded', String(!details.hidden));
+          if (!details.hidden && !details.hasChildNodes()) fillFlowValues(details, node, sites, m, dir);
+        },
+      }, 'Values');
+      row.append(valuesButton);
+    }
+    row.addEventListener('click', (e) => { if (!e.target.closest('a, button')) toggle(); });
+    add(wrap, row, details, kids);
     if (getKids().length) {
       wrap.classList.add('has');
       if (depth < autoDepth && getKids().length < 60) toggle(true);
     }
     return wrap;
+  }
+  function fillFlowValues(panel, node, sites, m, dir) {
+    const source = (method, line) => STATIC && !M.sources
+      ? h('span', { class: 'muted small' }, 'Line ' + line)
+      : h('button', { type: 'button', class: 'flow-value-line',
+        onclick: () => openSource(mcls(method).file, line, method.line, method.end) }, 'Line ' + line);
+    const code = value => h('code', null, value);
+    const argumentsList = (args, params = []) => h('ol', null, args.map((arg, i) => h('li', null,
+      params[i] ? [' ', h('span', { class: 'muted' }, params[i].type + ' ' + params[i].name), ' = '] : null, code(arg))));
+    if (sites.length) {
+      const target = dir === 'in' ? meth(node.call.t) : m;
+      const constructorFields = target?.constructorFields || [];
+      const fieldList = site => {
+        if (!constructorFields.length || site.args.length !== target.params.length) return null;
+        const overloads = mcls(target).methods.map(meth).filter(other =>
+          other?.kind === 'ctor' && other.params.length === site.args.length);
+        if (overloads.length !== 1) return null;
+        return h('div', { class: 'constructor-fields' },
+          h('h5', null, 'Fields set by this constructor'),
+          h('ul', { class: 'flow-value-list' }, constructorFields.map(({ field, parameter, line }) =>
+            h('li', null, code(field), ' = ', code(site.args[parameter]), ' ', source(target, line)))));
+      };
+      add(panel, h('h4', null, dir === 'in' ? 'Arguments passed by this caller' : 'Arguments at call sites'),
+        h('ul', { class: 'flow-value-list' }, sites.map(site => h('li', null,
+          source(meth(site.f), site.l), argumentsList(site.args, target?.params), fieldList(site)))));
+    }
+    if (m?.values?.length) {
+      const labels = { assignment: 'Assignment', return: 'Return', object: 'New object', map: 'Map entry',
+        builder: 'Builder call', build: 'Build result', setter: 'Setter call' };
+      add(panel, h('h4', null, 'Inside ' + mLabel(m)),
+        h('ul', { class: 'flow-value-list' }, m.values.map(value => h('li', null,
+          h('div', { class: 'flow-value-header' }, h('span', { class: 'badge' }, labels[value.kind]), source(m, value.line)),
+          value.kind === 'map' ? [code(value.label), h('dl', null,
+            h('dt', null, 'Key'), h('dd', null, code(value.key)),
+            h('dt', null, 'Value'), h('dd', null, code(value.value)))] :
+          value.kind === 'assignment' ? code(value.label + ' ' + value.op + ' ' + value.value) :
+          value.kind === 'return' ? code(value.value) :
+          code(value.label + '(' + value.args.join(', ') + ')' + (value.type ? ' → ' + value.type : ''))))));
+    }
+    panel.prepend(h('p', { class: 'muted small' }, 'Expressions from source. Branches, loops, and runtime inputs can change the values.'));
   }
   function treeLabel(node, m, dir, rec) {
     const bits = [];
