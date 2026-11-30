@@ -1199,40 +1199,50 @@
     view.append(side, main);
     add(app, view);
 
-    // method picker
-    const input = h('input', { type: 'search', placeholder: 'Search methods…' });
+    const selectedClass = q.c ? cls(q.c) : mid ? mcls(meth(mid)) : null;
+    const input = h('input', { id: 'flow-class-search', type: 'search', placeholder: 'Search classes…' });
     const list = h('div', { class: 'pick-list' });
+    const heading = label => h('div', { class: 'pick-heading' }, label);
+    const className = c => c.pkg ? c.pkg + '.' + c.name : c.name;
+    const pickMethod = (m, inClass) => h('a', {
+      class: 'pick' + (m.id === mid ? ' cur' : ''),
+      href: href('flow', { m: m.id, tab, d: q.d }),
+      title: inClass ? mFullSig(m) : null,
+      'aria-current': m.id === mid ? 'true' : null,
+    }, h('span', { class: 'a' }, h('span', { class: 'dot ' + roleClass(mcls(m).role) }), ' ', mLabel(m, inClass)),
+    h('span', { class: 'b' }, m.entry ? m.entry.label : inClass ? null : mcls(m).pkg));
     const fill = () => {
-      const v = input.value.trim().toLowerCase();
-      list.innerHTML = '';
-      let items;
-      if (!v) {
-        items = M.methods.filter(m => m.entry && !(prefs.hideTests && m.entry.type === 'test'));
-        add(list, h('label', { class: 'h', style: { fontSize: '11px', textTransform: 'uppercase', color: 'var(--text-3)', fontWeight: 600, letterSpacing: '.05em', margin: '4px 0' } }, items.length ? 'Entry points' : 'Type to search methods'));
+      const query = input.value.trim().toLowerCase();
+      list.replaceChildren();
+      if (query) {
+        const matches = M.classes.filter(c => c.kind !== 'enumconst' && !(prefs.hideTests && isTestCls(c)) &&
+          (c.simple.toLowerCase().includes(query) || className(c).toLowerCase().includes(query)));
+        matches.sort((a, b) => a.name.localeCompare(b.name) || a.pkg.localeCompare(b.pkg));
+        for (const c of matches.slice(0, 150)) {
+          add(list, h('a', { class: 'pick', href: href('flow', { c: c.id, tab, d: q.d }) },
+            h('span', { class: 'a' }, h('span', { class: 'dot ' + roleClass(c.role) }), ' ', c.name),
+            h('span', { class: 'b' }, c.pkg || '(default package)')));
+        }
+        if (!matches.length) add(list, heading('No matching classes'));
+        if (matches.length > 150) add(list, heading('Refine your search to see more classes'));
+      } else if (selectedClass) {
+        const methods = selectedClass.methods.map(meth).filter(m => m && m.kind !== 'init' && !m.synthetic);
+        add(list, heading(className(selectedClass)));
+        if (methods.length) add(list, methods.map(m => pickMethod(m, true)));
+        else add(list, heading('No traceable methods'));
       } else {
-        const dot = v.indexOf('.');
-        items = M.methods.filter(m => {
-          if (m.kind === 'init' || m.synthetic) return false;
-          const c = mcls(m);
-          if (prefs.hideTests && isTestCls(c)) return false;
-          if (dot > 0) return c.simple.toLowerCase().startsWith(v.slice(0, dot)) && m.name.toLowerCase().startsWith(v.slice(dot + 1));
-          return m.name.toLowerCase().includes(v) || c.simple.toLowerCase().includes(v);
-        }).slice(0, 150);
-      }
-      for (const m of items.slice(0, 300)) {
-        add(list, h('div', { class: 'pick' + (m.id === mid ? ' cur' : ''), onclick: () => go('flow', { m: m.id, tab, d: q.d }) },
-          h('span', { class: 'a' }, h('span', { class: 'dot ' + roleClass(mcls(m).role) }), ' ', mLabel(m)),
-          m.entry ? h('span', { class: 'b' }, m.entry.label) : h('span', { class: 'b' }, mcls(m).pkg)));
+        const entries = M.methods.filter(m => m.entry && !(prefs.hideTests && m.entry.type === 'test'));
+        if (entries.length) add(list, heading('Entry points'), entries.slice(0, 300).map(m => pickMethod(m, false)));
       }
     };
     input.addEventListener('input', fill);
-    add(side, h('div', { class: 'grp' }, h('label', { class: 'h' }, 'Start from a method'), input), list);
+    add(side, h('div', { class: 'grp' }, h('label', { class: 'h', for: 'flow-class-search' }, 'Start from a class'), input), list);
     fill();
 
     if (!mid) {
       add(main, h('div', { class: 'empty', style: { marginTop: '60px', lineHeight: 1.7 } },
         h('h3', { style: { color: 'var(--text)' } }, 'Trace a call flow'),
-        'Pick an entry point or search for any method on the left.', h('br'),
+        selectedClass ? 'Pick a method on the left to trace it.' : 'Search for a class to browse its methods, or pick an entry point.', h('br'),
         'You\'ll get its call tree, a sequence diagram, a call graph, and everything that calls it.'));
       return;
     }
