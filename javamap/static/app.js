@@ -162,7 +162,6 @@
     $('#projCtx').hidden = false;
     $('#gsearchWrap').hidden = false;
     $('#refreshBtn').hidden = !!STATIC;
-    if (prefs.level == null) prefs.level = M.classes.length > 220 ? 'package' : 'class';
     graphCache = null;
   }
 
@@ -749,48 +748,51 @@
   }
 
   // ------------------------------------------------------------------ class dependency graph
-  let graphCache = null;   // {sig, nodes, edges}
+  let graphCache = null;   // {sig, pos}
+  const GRAPH_NODE_LIMIT = 120;
+  const GRAPH_EDGE_LIMIT = 360;
   const EDGE_KINDS = ['calls', 'creates', 'extends', 'implements', 'has', 'uses'];
   const EDGE_PRIO = { extends: 6, implements: 5, calls: 4, creates: 3, has: 2, uses: 1 };
   const EDGE_DESC = { calls: 'calls methods of', creates: 'creates instances of', extends: 'subclass of', implements: 'implements the interface', has: 'has a field of type', uses: 'uses the type' };
 
   function graphModel(q) {
-    const level = q.level || prefs.level || 'class';
     const pkgf = (q.pkg || '').trim();
-    const focus = q.focus && cls(q.focus) ? q.focus : null;
-    const depth = +(q.depth || prefs.graphDepth || 1);
+    const eligible = c => c && c.kind !== 'enumconst' && !(prefs.hideTests && isTestCls(c));
+    const focus = q.level !== 'package' && eligible(cls(q.focus)) ? q.focus : null;
+    const level = q.level || (focus ? 'class' : prefs.level) ||
+      (M.classes.length > GRAPH_NODE_LIMIT && !pkgf ? 'package' : 'class');
+    const depth = Math.max(1, Math.min(3, Number(q.depth || prefs.graphDepth) || 1));
     const dir = q.dir || prefs.graphDir || 'both';
     const kinds = prefs.edgeKinds;
-    const pkgMatch = (p) => {
-      if (!pkgf) return true;
-      if (pkgf.startsWith('=')) return p === pkgf.slice(1);
-      return p.toLowerCase().includes(pkgf.toLowerCase());
-    };
+    const pkgQuery = pkgf.toLowerCase();
+    const pkgMatch = pkgf.startsWith('=')
+      ? p => (p || '(default)') === (pkgf.slice(1) || '(default)')
+      : p => p.toLowerCase().includes(pkgQuery);
     const visible = new Map();
-    for (const c of M.classes) {
-      if (c.kind === 'enumconst') continue;
-      if (prefs.hideTests && isTestCls(c)) continue;
-      if (!focus && !pkgMatch(c.pkg)) continue;
-      visible.set(c.id, c);
-    }
-    let deps = M.deps.filter(d => kinds[d.k] && visible.has(d.s) && (d.x ? (prefs.showExt && level === 'class') : visible.has(d.t)));
     if (focus) {
-      const keep = new Set([focus]);
+      visible.set(focus, cls(focus));
       let frontier = [focus];
-      for (let i = 0; i < depth; i++) {
+      for (let i = 0; i < depth && frontier.length; i++) {
         const next = [];
-        for (const d of deps) {
-          if (d.x) continue;
-          if ((dir === 'both' || dir === 'out') && frontier.includes(d.s) && !keep.has(d.t)) { keep.add(d.t); next.push(d.t); }
-          if ((dir === 'both' || dir === 'in') && frontier.includes(d.t) && !keep.has(d.s)) { keep.add(d.s); next.push(d.s); }
+        const visit = (d, id) => {
+          if (d.x || !kinds[d.k] || visible.has(id)) return;
+          const c = cls(id);
+          if (!eligible(c)) return;
+          visible.set(id, c);
+          next.push(id);
+        };
+        for (const id of frontier) {
+          if (dir !== 'in') for (const d of IX.depOut.get(id) || []) visit(d, d.t);
+          if (dir !== 'out') for (const d of IX.depIn.get(id) || []) visit(d, d.s);
         }
         frontier = next;
-        if (!frontier.length) break;
       }
-      deps = deps.filter(d => keep.has(d.s) && (d.x ? d.s === focus : keep.has(d.t)) &&
-        (dir === 'both' || (dir === 'out' ? true : true)));
-      for (const id of [...visible.keys()]) if (!keep.has(id)) visible.delete(id);
+    } else {
+      for (const c of M.classes) {
+        if (eligible(c) && pkgMatch(c.pkg)) visible.set(c.id, c);
+      }
     }
+    const showExt = prefs.showExt && level === 'class';
     const nodes = new Map(), edges = new Map();
     const nodeFor = (c) => level === 'package' ? 'pkg:' + (c.pkg || '(default)') : c.id;
     for (const c of visible.values()) {
@@ -801,19 +803,22 @@
       }
       nodes.get(id).count = (nodes.get(id).count || 0) + 1;
     }
-    for (const d of deps) {
-      const a = nodeFor(visible.get(d.s));
-      let b;
-      if (d.x) {
-        b = 'ext:' + d.t;
-        if (!nodes.has(b)) nodes.set(b, { id: b, label: d.t, ext: true, role: 'lib', group: '~ext' });
-      } else b = nodeFor(visible.get(d.t));
-      if (a === b) continue;
-      const key = a + '>' + b;
-      let e = edges.get(key);
-      if (!e) edges.set(key, e = { s: a, t: b, kinds: {}, n: 0, ext: !!d.x });
-      e.kinds[d.k] = (e.kinds[d.k] || 0) + d.n;
-      e.n += d.n;
+    for (const c of visible.values()) {
+      const a = nodeFor(c);
+      for (const d of IX.depOut.get(c.id) || []) {
+        if (!kinds[d.k] || (d.x ? !showExt || (focus && c.id !== focus) : !visible.has(d.t))) continue;
+        let b;
+        if (d.x) {
+          b = 'ext:' + d.t;
+          if (!nodes.has(b)) nodes.set(b, { id: b, label: d.t, ext: true, role: 'lib', group: '~ext' });
+        } else b = nodeFor(visible.get(d.t));
+        if (a === b) continue;
+        const key = a + '>' + b;
+        let e = edges.get(key);
+        if (!e) edges.set(key, e = { s: a, t: b, kinds: {}, n: 0, ext: !!d.x });
+        e.kinds[d.k] = (e.kinds[d.k] || 0) + d.n;
+        e.n += d.n;
+      }
     }
     for (const e of edges.values()) {
       e.kind = Object.keys(e.kinds).sort((x, y) => EDGE_PRIO[y] - EDGE_PRIO[x])[0];
@@ -826,6 +831,30 @@
     }
     if (focus && nodes.has(focus)) nodes.get(focus).focus = true;
     return { level, nodes: [...nodes.values()], edges: [...edges.values()], focus, pkgf, depth, dir };
+  }
+
+  function graphPreview(gm) {
+    let ranked = gm.nodes;
+    if (!gm.focus && ranked.length > GRAPH_NODE_LIMIT) {
+      const degrees = new Map();
+      for (const e of gm.edges) {
+        degrees.set(e.s, (degrees.get(e.s) || 0) + 1);
+        degrees.set(e.t, (degrees.get(e.t) || 0) + 1);
+      }
+      ranked = [...ranked].sort((a, b) => (degrees.get(b.id) || 0) - (degrees.get(a.id) || 0));
+    }
+    // Focused nodes already arrive in breadth-first order.
+    const nodes = ranked.slice(0, GRAPH_NODE_LIMIT);
+    const byId = new Map(nodes.map(n => [n.id, n]));
+    let edges = gm.edges.filter(e => byId.has(e.s) && byId.has(e.t));
+    const touchesFocus = e => e.s === gm.focus || e.t === gm.focus;
+    if (edges.length > GRAPH_EDGE_LIMIT) {
+      edges.sort((a, b) => Number(touchesFocus(b)) - Number(touchesFocus(a)) || b.n - a.n);
+      edges = edges.slice(0, GRAPH_EDGE_LIMIT);
+    }
+    const pairs = new Set(edges.map(e => e.s + '>' + e.t));
+    edges = edges.map(e => ({ ...e, bi: e.bi && pairs.has(e.t + '>' + e.s) }));
+    return { nodes, edges, byId };
   }
   function shortPkg(p) {
     const parts = p.split('.');
@@ -853,44 +882,24 @@
     const X = new Float64Array(n), Y = new Float64Array(n), W = new Float64Array(n), gi = new Int32Array(n);
     const gIndex = new Map(G.map((g, i) => [g, i]));
     nodes.forEach((nd, i) => { X[i] = nd.x; Y[i] = nd.y; W[i] = nd.w; gi[i] = gIndex.get(nd.group || ''); });
-    const iters = n > 500 ? 200 : 300;
+    const iters = n > 80 ? 120 : 240;
     const L = 150, KR = 14000;
     const fx = new Float64Array(n), fy = new Float64Array(n);
     const gx = new Float64Array(G.length), gy = new Float64Array(G.length), gc = new Float64Array(G.length);
     for (let it = 0; it < iters; it++) {
       const alpha = 1 - it / iters;
       fx.fill(0); fy.fill(0);
-      if (n <= 700) {
-        for (let i = 0; i < n; i++) {
-          for (let j = i + 1; j < n; j++) {
-            let dx = X[i] - X[j], dy = Y[i] - Y[j];
-            let d2 = dx * dx + dy * dy;
-            if (d2 < 1) { dx = rnd(); dy = rnd(); d2 = 1; }
-            if (d2 > 640000) continue;
-            const wi = (W[i] + W[j]) / 260;
-            const f = KR * wi / d2;
-            const d = Math.sqrt(d2);
-            fx[i] += dx / d * f; fy[i] += dy / d * f;
-            fx[j] -= dx / d * f; fy[j] -= dy / d * f;
-          }
-        }
-      } else {
-        const cell = 260, grid = new Map();
-        for (let i = 0; i < n; i++) push(grid, Math.floor(X[i] / cell) + ',' + Math.floor(Y[i] / cell), i);
-        for (let i = 0; i < n; i++) {
-          const cx = Math.floor(X[i] / cell), cy = Math.floor(Y[i] / cell);
-          for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
-            const list = grid.get((cx + ox) + ',' + (cy + oy));
-            if (!list) continue;
-            for (const j of list) {
-              if (j <= i) continue;
-              let dx = X[i] - X[j], dy = Y[i] - Y[j];
-              let d2 = dx * dx + dy * dy;
-              if (d2 < 1) { dx = rnd(); dy = rnd(); d2 = 1; }
-              const f = KR * ((W[i] + W[j]) / 260) / d2, d = Math.sqrt(d2);
-              fx[i] += dx / d * f; fy[i] += dy / d * f; fx[j] -= dx / d * f; fy[j] -= dy / d * f;
-            }
-          }
+      for (let i = 0; i < n; i++) {
+        for (let j = i + 1; j < n; j++) {
+          let dx = X[i] - X[j], dy = Y[i] - Y[j];
+          let d2 = dx * dx + dy * dy;
+          if (d2 < 1) { dx = rnd(); dy = rnd(); d2 = 1; }
+          if (d2 > 640000) continue;
+          const wi = (W[i] + W[j]) / 260;
+          const f = KR * wi / d2;
+          const d = Math.sqrt(d2);
+          fx[i] += dx / d * f; fy[i] += dy / d * f;
+          fx[j] -= dx / d * f; fy[j] -= dy / d * f;
         }
       }
       for (const [a, b] of E) {
@@ -927,7 +936,7 @@
           else { const s = (Y[i] < Y[j] ? -1 : 1) * oy / 2; Y[i] += s; Y[j] -= s; }
         }
       }
-      if (!moved || n > 900) break;
+      if (!moved) break;
     }
     nodes.forEach((nd, i) => { nd.x = X[i]; nd.y = Y[i]; });
   }
@@ -940,7 +949,6 @@
   }
 
   function renderGraph(q) {
-    if (q.level) prefs.level = q.level;
     const gm = graphModel(q);
     const view = h('div', { class: 'view' });
     const side = h('div', { class: 'side' });
@@ -996,25 +1004,23 @@
       return;
     }
 
+    const { nodes, edges, byId } = graphPreview(gm);
     // sizes
-    for (const nd of gm.nodes) {
+    for (const nd of nodes) {
       const w1 = textW(nd.label, 12, 600);
       const w2 = nd.sub ? textW(nd.sub, 10) : 0;
       nd.w = Math.max(w1, w2) + 26;
       nd.h = nd.sub ? 38 : 28;
       if (nd.pkg) { nd.sub = plural(nd.count, 'class'); nd.h = 38; nd.w = Math.max(nd.w, textW(nd.sub, 10) + 26); }
     }
-    const sig = gm.level + '|' + gm.nodes.map(n => n.id).sort().join(',') + '|' + gm.edges.length;
+    const sig = JSON.stringify([gm.level, nodes.map(n => [n.id, n.w, n.h]), edges.map(e => [e.s, e.t])]);
     if (graphCache && graphCache.sig === sig) {
       const pos = graphCache.pos;
-      gm.nodes.forEach(n => { const p = pos.get(n.id); n.x = p.x; n.y = p.y; });
+      nodes.forEach(n => { const p = pos.get(n.id); n.x = p.x; n.y = p.y; });
     } else {
-      layoutForce(gm.nodes, gm.edges);
-      graphCache = { sig, pos: new Map(gm.nodes.map(n => [n.id, { x: n.x, y: n.y }])) };
+      layoutForce(nodes, edges);
+      graphCache = { sig, pos: new Map(nodes.map(n => [n.id, { x: n.x, y: n.y }])) };
     }
-    const byId = new Map(gm.nodes.map(n => [n.id, n]));
-    const edges = gm.edges.filter(e => byId.has(e.s) && byId.has(e.t));
-
     const svg = sv('svg', { class: 'pz cg' });
     arrowDefs(svg, EDGE_KINDS.map(k => ['ar-' + k, 'var(--e-' + k + ')']).concat([['ar-ext', 'var(--r-lib)']]));
     const g = sv('g');
@@ -1023,7 +1029,13 @@
     g.append(ge, gn);
     add(canvas, svg);
 
-    const edgeEls = [];
+    const incident = new Map();
+    const allNodes = new Map(gm.nodes.map(n => [n.id, n]));
+    const outgoing = new Map(), incoming = new Map();
+    for (const e of gm.edges) {
+      push(outgoing, e.s, e);
+      push(incoming, e.t, e);
+    }
     function edgePath(e) {
       const a = byId.get(e.s), b = byId.get(e.t);
       let [x1, y1] = clipToBox(b.x, b.y, a.x, a.y, a.w, a.h);
@@ -1045,11 +1057,12 @@
       });
       p.addEventListener('mouseleave', hideTip);
       ge.append(p);
-      edgeEls.push([e, p]);
+      push(incident, e.s, [e, p]);
+      push(incident, e.t, [e, p]);
     }
     const nodeEls = new Map();
     let selected = null;
-    for (const nd of gm.nodes) {
+    for (const nd of nodes) {
       const gg = sv('g', { class: 'node ' + roleClass(nd.role) + (nd.ext ? ' ext' : '') + (nd.pkg ? ' pkg' : '') + (nd.focus ? ' focus' : ''), transform: 'translate(' + nd.x + ',' + nd.y + ')' });
       gg.append(sv('rect', { x: -nd.w / 2, y: -nd.h / 2, width: nd.w, height: nd.h, rx: 6 }));
       if (!nd.ext) gg.append(sv('rect', { class: 'bar', x: -nd.w / 2, y: -nd.h / 2 + 4, width: 3.5, height: nd.h - 8, rx: 1.5 }));
@@ -1061,18 +1074,22 @@
       }
       gn.append(gg);
       nodeEls.set(nd.id, gg);
-      // hover highlight
+      const links = incident.get(nd.id) || [];
+      const highlighted = new Set([gg]);
       gg.addEventListener('mouseenter', () => {
         svg.classList.add('hovering');
-        gg.classList.add('hl');
-        for (const [e, p] of edgeEls) if (e.s === nd.id || e.t === nd.id) {
-          p.classList.add('hl');
-          nodeEls.get(e.s).classList.add('hl'); nodeEls.get(e.t).classList.add('hl');
+        for (const [e, p] of links) {
+          highlighted.add(p);
+          highlighted.add(nodeEls.get(e.s));
+          highlighted.add(nodeEls.get(e.t));
         }
+        for (const el of highlighted) el.classList.add('hl');
       });
       gg.addEventListener('mouseleave', () => {
         svg.classList.remove('hovering');
-        for (const el of svg.querySelectorAll('.hl')) el.classList.remove('hl');
+        for (const el of highlighted) el.classList.remove('hl');
+        highlighted.clear();
+        highlighted.add(gg);
       });
       // drag + click
       let dragging = null;
@@ -1091,7 +1108,7 @@
         nd.x = p.x - dragging.dx; nd.y = p.y - dragging.dy;
         gg.setAttribute('transform', 'translate(' + nd.x + ',' + nd.y + ')');
         graphCache.pos.set(nd.id, { x: nd.x, y: nd.y });
-        for (const [ed, path] of edgeEls) if (ed.s === nd.id || ed.t === nd.id) path.setAttribute('d', edgePath(ed));
+        for (const [ed, path] of links) path.setAttribute('d', edgePath(ed));
       });
       gg.addEventListener('pointerup', () => {
         if (dragging && !dragging.moved) select(nd);
@@ -1103,6 +1120,13 @@
       });
     }
 
+    const limited = nodes.length < gm.nodes.length || edges.length < gm.edges.length;
+    const nodeLabel = gm.level === 'package' ? 'package' : 'node';
+    const summary = limited
+      ? 'Showing ' + nodes.length + ' of ' + plural(gm.nodes.length, nodeLabel) + ' and ' +
+        edges.length + ' of ' + plural(gm.edges.length, 'relationship') + '.'
+      : plural(nodes.length, nodeLabel) + ', ' + plural(edges.length, 'relationship') + '.';
+
     function select(nd) {
       if (selected) { const el = nodeEls.get(selected); if (el) el.classList.remove('sel'); }
       selected = nd ? nd.id : null;
@@ -1113,7 +1137,7 @@
       panel.innerHTML = '';
       if (!nd) {
         add(panel, h('h4', null, 'Dependency graph'),
-          h('p', { class: 'muted' }, plural(gm.nodes.length, gm.level === 'package' ? 'package' : 'node') + ', ' + plural(edges.length, 'edge') + '.'),
+          h('p', { class: 'muted' }, summary),
           h('p', { class: 'small', style: { color: 'var(--text-2)', lineHeight: 1.6 } },
             'Click a box to see its relationships. Double-click to ', gm.level === 'package' ? 'open the package' : 'focus on it', '. Drag boxes to rearrange, drag the background to pan, scroll to zoom. Hover an arrow to see why two classes are connected.'),
           h('h4', { style: { marginTop: '16px' } }, 'Arrows'), edgeLegend());
@@ -1123,13 +1147,13 @@
         const cs = (IX.pkgs.get(nd.full) || []).filter(c => c.kind !== 'enumconst' && !(prefs.hideTests && isTestCls(c)));
         add(panel, h('div', { class: 'sub' }, 'package'), h('h2', null, nd.full),
           h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => upd({ level: 'class', pkg: '=' + nd.full, focus: null }) }, 'Show its classes')),
-          depGroups(nd.id, true),
+          depGroups(nd.id),
           h('h4', { style: { marginTop: '14px' } }, plural(cs.length, 'class')),
-          h('ul', null, cs.map(c => h('li', null, h('span', { class: 'dot ' + roleClass(c.role) }), h('a', { href: href('classes', { c: c.id }) }, c.name)))));
+          graphList(cs, c => h('li', null, h('span', { class: 'dot ' + roleClass(c.role) }), h('a', { href: href('classes', { c: c.id }) }, c.name))));
         return;
       }
       if (nd.ext) {
-        add(panel, h('div', { class: 'sub' }, 'library type'), h('h2', null, nd.label), depGroups(nd.id, true));
+        add(panel, h('div', { class: 'sub' }, 'library type'), h('h2', null, nd.label), depGroups(nd.id));
         return;
       }
       const c = nd.cls;
@@ -1142,18 +1166,28 @@
           h('button', { class: 'primary', onclick: () => go('classes', { c: c.id }) }, 'Open class'),
           gm.focus === c.id ? null : h('button', { onclick: () => upd({ focus: c.id, level: 'class' }) }, 'Focus here'),
           h('button', { onclick: () => openClassSource(c) }, 'Source')),
-        depGroups(nd.id, false),
+        depGroups(nd.id),
         methods.length ? h('div', { class: 'dep-group' }, h('h4', null, 'Trace a method'),
           h('ul', null, methods.slice(0, 40).map(m => h('li', null, h('a', { class: 'mono small', href: href('flow', { m: m.id, tab: 'seq' }) }, mLabel(m, true)), m.entry ? entryBadge(m.entry) : null)))) : null);
     }
-    function depGroups(id, isAgg) {
-      const outs = edges.filter(e => e.s === id), ins = edges.filter(e => e.t === id);
-      const list = (arr, other) => h('ul', null, arr.sort((a, b) => b.n - a.n).map(e => {
-        const o = byId.get(e[other]);
-        return h('li', null, h('span', { class: 'dot ' + roleClass(o.role) }),
-          h('a', { onclick: () => { select(o); pz.center(o.x, o.y); } }, o.label),
-          h('span', { class: 'n' }, Object.keys(e.kinds).join(', ')));
-      }));
+    function depGroups(id) {
+      const outs = outgoing.get(id) || [], ins = incoming.get(id) || [];
+      const list = (arr, other) => {
+        arr.sort((a, b) => b.n - a.n);
+        return graphList(arr, e => {
+          const o = allNodes.get(e[other]);
+          const open = () => {
+            if (byId.has(o.id)) {
+              select(o);
+              pz.center(o.x, o.y);
+            } else if (o.pkg) upd({ level: 'class', pkg: '=' + o.full, focus: null });
+            else upd({ focus: o.id, level: 'class' });
+          };
+          return h('li', null, h('span', { class: 'dot ' + roleClass(o.role) }),
+            o.ext && !byId.has(o.id) ? h('span', null, o.label) : h('a', { onclick: open }, o.label),
+            h('span', { class: 'n' }, Object.keys(e.kinds).join(', ')));
+        });
+      };
       return h('div', null,
         outs.length ? h('div', { class: 'dep-group' }, h('h4', null, 'Depends on (' + outs.length + ')'), list(outs, 't')) : null,
         ins.length ? h('div', { class: 'dep-group' }, h('h4', null, 'Used by (' + ins.length + ')'), list(ins, 's')) : null,
@@ -1163,19 +1197,36 @@
     const pz = panZoom(svg, g, { onBackgroundClick: () => select(null) });
     const fit = () => {
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const n of gm.nodes) { x0 = Math.min(x0, n.x - n.w / 2); x1 = Math.max(x1, n.x + n.w / 2); y0 = Math.min(y0, n.y - n.h / 2); y1 = Math.max(y1, n.y + n.h / 2); }
+      for (const n of nodes) { x0 = Math.min(x0, n.x - n.w / 2); x1 = Math.max(x1, n.x + n.w / 2); y0 = Math.min(y0, n.y - n.h / 2); y1 = Math.max(y1, n.y + n.h / 2); }
       pz.fit({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
     };
     add(canvas, zoomButtons(pz, fit));
     const notices = h('div', { class: 'overlay' });
-    if (gm.focus) add(notices, h('div', { class: 'notice' }, 'Focused on ', h('b', null, cls(gm.focus).name), ' · ', plural(gm.nodes.length - 1, 'neighbor')));
-    if (gm.level === 'class' && gm.nodes.length > 350) add(notices, h('div', { class: 'notice' }, 'Large graph. Focus on a class or filter by package to make it readable.'));
+    if (limited) add(notices, h('div', { class: 'notice' }, summary, ' ',
+      gm.focus ? 'Try fewer hops, one direction, or fewer relationship kinds.'
+        : 'Filter by package or focus on a class to see more detail.'));
+    if (gm.focus) add(notices, h('div', { class: 'notice' }, 'Focused on ', h('b', null, cls(gm.focus).name)));
     add(canvas, notices);
     requestAnimationFrame(() => {
       fit();
       if (gm.focus && byId.has(gm.focus)) select(byId.get(gm.focus)); else renderPanel(null);
     });
   }
+  function graphList(items, renderItem) {
+    const list = h('ul');
+    const more = h('button', { type: 'button' }, 'Show more');
+    let shown = 0;
+    const appendPage = () => {
+      const end = Math.min(shown + 30, items.length);
+      add(list, items.slice(shown, end).map(renderItem));
+      shown = end;
+      more.hidden = shown === items.length;
+    };
+    more.onclick = appendPage;
+    appendPage();
+    return h('div', null, list, more);
+  }
+
   function roleLegend() {
     const roles = new Map();
     for (const c of M.classes) if (c.kind !== 'enumconst' && !(prefs.hideTests && isTestCls(c))) roles.set(c.role, (roles.get(c.role) || 0) + 1);
