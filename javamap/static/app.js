@@ -618,12 +618,12 @@
         apply();
       },
       zoom(f) {
-        const W = svg.clientWidth / 2, H = svg.clientHeight / 2;
+        const W = (svg.clientWidth || 800) / 2, H = (svg.clientHeight || 600) / 2;
         const nk = clamp(k * f, 0.05, 4);
         tx = W - (W - tx) * nk / k; ty = H - (H - ty) * nk / k; k = nk; apply();
       },
       center(x, y) {
-        const W = svg.clientWidth, H = svg.clientHeight;
+        const W = svg.clientWidth || 800, H = svg.clientHeight || 600;
         tx = W / 2 - x * k; ty = H / 2 - y * k; apply();
       },
       toLocal(cx, cy) { const r = svg.getBoundingClientRect(); return { x: (cx - r.left - tx) / k, y: (cy - r.top - ty) / k }; },
@@ -883,7 +883,8 @@
     const gIndex = new Map(G.map((g, i) => [g, i]));
     nodes.forEach((nd, i) => { X[i] = nd.x; Y[i] = nd.y; W[i] = nd.w; gi[i] = gIndex.get(nd.group || ''); });
     const iters = n > 80 ? 120 : 240;
-    const L = 150, KR = 14000;
+    const KR = 22000;
+    const springs = E.map(([a, b]) => [a, b, Math.max(210, (W[a] + W[b]) / 2 + 64)]);
     const fx = new Float64Array(n), fy = new Float64Array(n);
     const gx = new Float64Array(G.length), gy = new Float64Array(G.length), gc = new Float64Array(G.length);
     for (let it = 0; it < iters; it++) {
@@ -902,10 +903,10 @@
           fx[j] -= dx / d * f; fy[j] -= dy / d * f;
         }
       }
-      for (const [a, b] of E) {
+      for (const [a, b, length] of springs) {
         const dx = X[b] - X[a], dy = Y[b] - Y[a];
         const d = Math.sqrt(dx * dx + dy * dy) || 1;
-        const f = (d - L) * 0.05;
+        const f = (d - length) * 0.04;
         fx[a] += dx / d * f; fy[a] += dy / d * f;
         fx[b] -= dx / d * f; fy[b] -= dy / d * f;
       }
@@ -913,8 +914,8 @@
       for (let i = 0; i < n; i++) { gx[gi[i]] += X[i]; gy[gi[i]] += Y[i]; gc[gi[i]]++; }
       for (let i = 0; i < n; i++) {
         const g = gi[i];
-        fx[i] += (gx[g] / gc[g] - X[i]) * 0.03 - X[i] * 0.006;
-        fy[i] += (gy[g] / gc[g] - Y[i]) * 0.03 - Y[i] * 0.006;
+        fx[i] += (gx[g] / gc[g] - X[i]) * 0.018 - X[i] * 0.003;
+        fy[i] += (gy[g] / gc[g] - Y[i]) * 0.018 - Y[i] * 0.003;
       }
       const maxStep = 40 * alpha + 2;
       for (let i = 0; i < n; i++) {
@@ -924,21 +925,37 @@
         X[i] += dx; Y[i] += dy;
       }
     }
-    // remove overlaps between boxes
-    for (let pass = 0; pass < 40; pass++) {
-      let moved = false;
-      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-        const ox = (nodes[i].w + nodes[j].w) / 2 + 14 - Math.abs(X[i] - X[j]);
-        const oy = (nodes[i].h + nodes[j].h) / 2 + 12 - Math.abs(Y[i] - Y[j]);
-        if (ox > 0 && oy > 0) {
-          moved = true;
-          if (ox < oy) { const s = (X[i] < X[j] ? -1 : 1) * ox / 2; X[i] += s; X[j] -= s; }
-          else { const s = (Y[i] < Y[j] ? -1 : 1) * oy / 2; Y[i] += s; Y[j] -= s; }
-        }
-      }
-      if (!moved) break;
-    }
     nodes.forEach((nd, i) => { nd.x = X[i]; nd.y = Y[i]; });
+    spaceGraphNodes(nodes);
+  }
+
+  function spaceGraphNodes(nodes) {
+    const ordered = [...nodes].sort((a, b) => Number(!!b.focus) - Number(!!a.focus) ||
+      (a.x * a.x + a.y * a.y) - (b.x * b.x + b.y * b.y));
+    const placed = [];
+    for (const node of ordered) {
+      // Keep the force layout's horizontal positions and find the nearest free
+      // vertical position among boxes with overlapping horizontal clearance.
+      const blocked = [];
+      for (const other of placed) {
+        if (Math.abs(node.x - other.x) >= (node.w + other.w) / 2 + 48) continue;
+        const clearance = (node.h + other.h) / 2 + 36;
+        blocked.push([other.y - clearance, other.y + clearance]);
+      }
+      blocked.sort((a, b) => a[0] - b[0]);
+      let start = -Infinity, end = -Infinity;
+      for (const [low, high] of blocked) {
+        if (low >= end) {
+          if (node.y > start && node.y < end) break;
+          start = low;
+        }
+        end = Math.max(end, high);
+      }
+      if (node.y > start && node.y < end) {
+        node.y = node.y - start <= end - node.y ? start : end;
+      }
+      placed.push(node);
+    }
   }
 
   function clipToBox(x1, y1, x2, y2, w, h) {
@@ -1128,9 +1145,16 @@
       : plural(nodes.length, nodeLabel) + ', ' + plural(edges.length, 'relationship') + '.';
 
     function select(nd) {
-      if (selected) { const el = nodeEls.get(selected); if (el) el.classList.remove('sel'); }
+      if (selected !== null) {
+        nodeEls.get(selected).classList.remove('sel');
+        for (const [, path] of incident.get(selected) || []) path.classList.remove('sel');
+      }
       selected = nd ? nd.id : null;
-      if (nd) nodeEls.get(nd.id).classList.add('sel');
+      svg.classList.toggle('has-selection', !!nd);
+      if (nd) {
+        nodeEls.get(nd.id).classList.add('sel');
+        for (const [, path] of incident.get(nd.id) || []) path.classList.add('sel');
+      }
       renderPanel(nd);
     }
     function renderPanel(nd) {
@@ -1139,7 +1163,7 @@
         add(panel, h('h4', null, 'Dependency graph'),
           h('p', { class: 'muted' }, summary),
           h('p', { class: 'small', style: { color: 'var(--text-2)', lineHeight: 1.6 } },
-            'Click a box to see its relationships. Double-click to ', gm.level === 'package' ? 'open the package' : 'focus on it', '. Drag boxes to rearrange, drag the background to pan, scroll to zoom. Hover an arrow to see why two classes are connected.'),
+            'Click a box to see its relationships. Double-click to ', gm.level === 'package' ? 'open the package' : 'focus on it', '. Drag boxes to rearrange, drag the background to pan, scroll to zoom, or use Fit to screen for the full graph. Hover an arrow to see why two classes are connected.'),
           h('h4', { style: { marginTop: '16px' } }, 'Arrows'), edgeLegend());
         return;
       }
@@ -1199,6 +1223,7 @@
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const n of nodes) { x0 = Math.min(x0, n.x - n.w / 2); x1 = Math.max(x1, n.x + n.w / 2); y0 = Math.min(y0, n.y - n.h / 2); y1 = Math.max(y1, n.y + n.h / 2); }
       pz.fit({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+      return { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
     };
     add(canvas, zoomButtons(pz, fit));
     const notices = h('div', { class: 'overlay' });
@@ -1208,8 +1233,18 @@
     if (gm.focus) add(notices, h('div', { class: 'notice' }, 'Focused on ', h('b', null, cls(gm.focus).name)));
     add(canvas, notices);
     requestAnimationFrame(() => {
-      fit();
-      if (gm.focus && byId.has(gm.focus)) select(byId.get(gm.focus)); else renderPanel(null);
+      const center = fit();
+      const focused = byId.get(gm.focus);
+      if (pz.k < 1) {
+        // Start at label size and leave the full overview available via Fit.
+        const anchor = focused || nodes.reduce((nearest, node) => {
+          const distance = n => (n.x - center.x) ** 2 + (n.y - center.y) ** 2;
+          return distance(node) < distance(nearest) ? node : nearest;
+        });
+        pz.zoom(1 / pz.k);
+        pz.center(anchor.x, anchor.y);
+      }
+      if (focused) select(focused); else renderPanel(null);
     });
   }
   function graphList(items, renderItem) {

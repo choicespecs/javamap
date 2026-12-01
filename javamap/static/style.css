@@ -228,6 +228,8 @@ main#app { flex: 1; min-height: 0; display: flex; position: relative; }
 .cg .node { cursor: pointer; }
 .cg .node.sel rect { stroke-width: 3; fill: var(--sel); }
 .cg .node.focus rect { stroke-width: 3; }
+.cg.has-selection:not(.hovering) .edge { opacity: .12; }
+.cg.has-selection:not(.hovering) .edge.sel { opacity: .9; }
 .cg.hovering .node, .cg.hovering .edge { opacity: .15; }
 .cg.hovering .node.hl { opacity: 1; }
 .cg.hovering .edge.hl { opacity: .95; stroke-width: 2.2; }
