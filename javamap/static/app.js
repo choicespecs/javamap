@@ -834,8 +834,11 @@
   }
 
   function graphPreview(gm) {
+    if (gm.focus || gm.pkgf.startsWith('=')) {
+      return { nodes: gm.nodes, edges: gm.edges, byId: new Map(gm.nodes.map(n => [n.id, n])) };
+    }
     let ranked = gm.nodes;
-    if (!gm.focus && ranked.length > GRAPH_NODE_LIMIT) {
+    if (ranked.length > GRAPH_NODE_LIMIT) {
       const degrees = new Map();
       for (const e of gm.edges) {
         degrees.set(e.s, (degrees.get(e.s) || 0) + 1);
@@ -843,13 +846,11 @@
       }
       ranked = [...ranked].sort((a, b) => (degrees.get(b.id) || 0) - (degrees.get(a.id) || 0));
     }
-    // Focused nodes already arrive in breadth-first order.
     const nodes = ranked.slice(0, GRAPH_NODE_LIMIT);
     const byId = new Map(nodes.map(n => [n.id, n]));
     let edges = gm.edges.filter(e => byId.has(e.s) && byId.has(e.t));
-    const touchesFocus = e => e.s === gm.focus || e.t === gm.focus;
     if (edges.length > GRAPH_EDGE_LIMIT) {
-      edges.sort((a, b) => Number(touchesFocus(b)) - Number(touchesFocus(a)) || b.n - a.n);
+      edges.sort((a, b) => b.n - a.n);
       edges = edges.slice(0, GRAPH_EDGE_LIMIT);
     }
     const pairs = new Set(edges.map(e => e.s + '>' + e.t));
@@ -861,6 +862,32 @@
     return parts.length > 3 ? '…' + parts.slice(-2).join('.') : p;
   }
   function parentPkg(p) { return (p || '').split('.').slice(0, -1).join('.'); }
+
+  function layoutGraph(nodes, edges) {
+    if (nodes.length <= GRAPH_NODE_LIMIT && edges.length <= GRAPH_EDGE_LIMIT) {
+      layoutForce(nodes, edges);
+      return;
+    }
+    // Large scopes keep every node and edge. A grid avoids running the
+    // pairwise force simulation on them and preserves clearance between labels.
+    let maxWidth = 0, maxHeight = 0;
+    for (const node of nodes) {
+      maxWidth = Math.max(maxWidth, node.w);
+      maxHeight = Math.max(maxHeight, node.h);
+    }
+    const width = maxWidth + 48, height = maxHeight + 36;
+    const columns = Math.ceil(Math.sqrt(nodes.length * height / width));
+    const rows = Math.ceil(nodes.length / columns);
+    const slots = nodes.map((_, i) => ({
+      x: (i % columns - (columns - 1) / 2) * width,
+      y: (Math.floor(i / columns) - (rows - 1) / 2) * height,
+    }));
+    if (nodes[0].focus) {
+      // Focused nodes arrive in breadth-first order.
+      slots.sort((a, b) => (a.x * a.x + a.y * a.y) - (b.x * b.x + b.y * b.y));
+    }
+    nodes.forEach((node, i) => Object.assign(node, slots[i]));
+  }
 
   function layoutForce(nodes, edges) {
     const n = nodes.length;
@@ -1035,7 +1062,7 @@
       const pos = graphCache.pos;
       nodes.forEach(n => { const p = pos.get(n.id); n.x = p.x; n.y = p.y; });
     } else {
-      layoutForce(nodes, edges);
+      layoutGraph(nodes, edges);
       graphCache = { sig, pos: new Map(nodes.map(n => [n.id, { x: n.x, y: n.y }])) };
     }
     const svg = sv('svg', { class: 'pz cg' });
@@ -1228,8 +1255,7 @@
     add(canvas, zoomButtons(pz, fit));
     const notices = h('div', { class: 'overlay' });
     if (limited) add(notices, h('div', { class: 'notice' }, summary, ' ',
-      gm.focus ? 'Try fewer hops, one direction, or fewer relationship kinds.'
-        : 'Filter by package or focus on a class to see more detail.'));
+      'Open a package or focus on a class to see all relationships in that view.'));
     if (gm.focus) add(notices, h('div', { class: 'notice' }, 'Focused on ', h('b', null, cls(gm.focus).name)));
     add(canvas, notices);
     requestAnimationFrame(() => {
